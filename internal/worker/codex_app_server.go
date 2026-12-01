@@ -347,6 +347,9 @@ func (p *appServerParser) initialize() error {
 	p.mu.Lock()
 	p.turnID = started.Turn.ID
 	p.mu.Unlock()
+	if p.o.OnTurnInput != nil {
+		p.o.OnTurnInput(p.addInput)
+	}
 	return nil
 }
 

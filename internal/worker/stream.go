@@ -29,6 +29,9 @@ type claudeParser struct {
 	providerKind string
 	s            streamSummary
 	stopped      bool // an undecodable line was seen; later lines are ignored
+	// onResult, when set, is called after each result event. A process that
+	// takes added input can report more than one result.
+	onResult func()
 }
 
 func (p *claudeParser) summary() streamSummary { return p.s.clone() }
@@ -70,7 +73,13 @@ func (p *claudeParser) feed(line []byte) {
 			if r.IsError {
 				r.ErrorKind = terminalProviderKind(line, p.providerKind, append(r.Errors, r.Result)...)
 			}
+			if s.Result != nil {
+				r = mergeClaudeResults(*s.Result, r)
+			}
 			s.Result = &r
+			if p.onResult != nil {
+				p.onResult()
+			}
 		}
 	case "system":
 		if head.Subtype == "permission_denied" {

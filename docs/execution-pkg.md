@@ -81,6 +81,10 @@ Set `Caller` and `CallerRunID` on business and internal requests so history keep
 Unsupported backend controls fail before launch; ordinary Codex requests remain
 supported. This adds no Host policy, message routing or automatic session adoption.
 
+`Request.OnTurnInput` lets a Host add user messages while a run works: Codex
+takes them into the running turn, and Claude answers them in a further turn of
+the same process. See the [contract](execution-pkg-detail.md#public-contract).
+
 The worker drains native output independently of callback latency and retains
 native exit/error evidence. See the [control contract](execution-pkg-detail.md#host-native-controls).
 
