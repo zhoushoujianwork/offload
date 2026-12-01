@@ -79,6 +79,12 @@ type Opts struct {
 	toolsNotEnforced   bool
 	GitRoots           []string
 	OnLine             func([]byte) error
+	// OnTurnInput, when set, receives once a function that adds a user message
+	// to the run: the Codex app-server steers the running turn, and Claude
+	// answers it in a further turn of the same process. It requires host native
+	// execution. The function returns ErrTurnClosed when the message was not
+	// taken because the run had ended.
+	OnTurnInput func(add func(text string) error)
 	// Transcript, when set, receives the presentable content of every backend attempt. It never
 	// affects the run: capture failures are recorded in the transcript itself.
 	Transcript Capture
@@ -808,6 +814,7 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 	var parser eventParser = &claudeParser{}
 	var appServer *appServerParser
 	var acp *agyACP
+	var claudeInput *claudeTurnInput
 	var acpPrompt string
 	var baseline *history.TokenUsage
 	var baselineError string
@@ -894,7 +901,17 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 		cmd = exec.Command(bin, buildArgs(o, promptPath)...)
 		cmd.Dir = o.Dir
 		cmd.Env = o.Limits.ApplyEnv(childEnv(o.baseEnvironment(), o, token))
-		if o.Native != nil {
+		if o.Native != nil && o.OnTurnInput != nil {
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				return attempt{runErr: err}
+			}
+			claudeInput = &claudeTurnInput{w: stdin}
+			defer claudeInput.close()
+			// Not under the output lock: writing the next turn must not block
+			// reading the process's output.
+			parser = &claudeParser{onResult: func() { go claudeInput.turnEnded() }}
+		} else if o.Native != nil {
 			cmd.Stdin = bytes.NewReader(hostClaudeInput(o))
 		} else if o.ExecutionPolicy == "managed-development" {
 			cmd.Stdin = strings.NewReader(o.Task)
@@ -971,6 +988,9 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 	}
 	if acp != nil {
 		acp.start(o, acpPrompt)
+	}
+	if claudeInput != nil {
+		claudeInput.start(hostClaudeInput(o), o.OnTurnInput)
 	}
 	group := proc.Started(cmd)
 	if h.started != nil {

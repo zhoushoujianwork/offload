@@ -75,6 +75,33 @@ credentials, so they are safe to persist. Differences from `OnEvent`:
   prevents the native process from launching. As with `-events-file`, progress
   events stop after 10001 events; `final` is still delivered.
 
+`OnTurnInput` lets a Host add user messages while a run works, for a chat
+channel where further messages arrive before the answer. It is called once,
+after the turn started, with an `add(text)` function that is valid until `Run`
+returns. The function is safe for concurrent use and each message is limited to
+256 KiB.
+
+- `nil`: the run took the message and will answer it. The Codex app-server
+  steers the running turn (`turn/steer`). Claude answers it in a further turn of
+  the same process, started when the running turn ends; several messages added
+  during one turn form one user message, and the reports of all turns are
+  joined in `Result.Report` in order. Claude usage is summed over the turns,
+  and a failed turn keeps the result failed.
+- An error matching `ErrTurnClosed`: the run had ended and did not take the
+  message. The caller still holds it, usually as the next turn.
+- Any other error: delivery is unknown.
+
+Claude Code can also take a message into a running turn, but it hands that
+message to the model as a system-role message inside the conversation. Gateway
+profiles were measured to drop it without an error, so the answer silently
+ignored the message. Offload therefore never writes to Claude while a turn runs.
+
+The option requires `Native` controls on Claude or the Codex app-server and is
+rejected with `unsupported_controls` otherwise, and with `Context`, `Extraction`
+or `JSONSchema`. Added text is not passed to `Capture`; the native session keeps
+it. Without the option nothing changes: Claude receives its task as before and
+exits after one result.
+
 ## Compatibility and lifecycle
 
 The CLI continues owning parsing, profile/account selection, session/thread

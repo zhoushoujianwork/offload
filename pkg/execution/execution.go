@@ -130,8 +130,28 @@ type Request struct {
 	// returned error stops the invocation with error kind "events_io" and is
 	// retained in RunError.Cause. A start error prevents the native launch.
 	OnRunEvent func(RunEvent) error
-	Capture    Capture
+	// OnTurnInput opts into adding user messages while the run works. Once the
+	// turn runs, it is called once, from another goroutine, with a function
+	// that may be called until Run returns. That function returns nil when the
+	// run took the message and will answer it:
+	//   - the Codex app-server steers the running turn with it;
+	//   - Claude answers it in a further turn of the same process, started when
+	//     the running turn ends, and that turn's report is joined to
+	//     Result.Report. Claude Code hands a mid-turn message to the model in a
+	//     form that some gateways drop silently, so it is not used.
+	// It returns an error matching ErrTurnClosed when the run had ended and
+	// the message was not taken; the caller still holds it. Any other error
+	// leaves delivery unknown. Added text is not passed to Capture.
+	//
+	// It requires Native controls on Claude or the Codex app-server, without
+	// Context, Extraction or JSONSchema.
+	OnTurnInput func(add func(text string) error)
+	Capture     Capture
 }
+
+// ErrTurnClosed is returned by the function given to Request.OnTurnInput when
+// the run no longer accepts input. The message was not taken.
+var ErrTurnClosed = worker.ErrTurnClosed
 
 // Result is execution evidence, never task acceptance. Missing usage/cost stays
 // nil. RawRecord preserves the complete private CLI/history-compatible record.
@@ -329,6 +349,13 @@ func (c *Client) run(ctx context.Context, req Request, managed *activeContextRun
 	if err := native.Validate(c.profile.BackendName(), req.NativeSessionID, req.ToolsDisabled); err != nil {
 		return setupError("unsupported_controls", err)
 	}
+	if req.OnTurnInput != nil {
+		backend := c.profile.BackendName()
+		if managed != nil || native == nil || native.Extraction || native.JSONSchema != "" ||
+			backend != "claude" && !(backend == "codex" && native.CodexAppServer) {
+			return setupError("unsupported_controls", errors.New("turn input requires native controls on Claude or the Codex app-server, without context execution, extraction or structured output"))
+		}
+	}
 	envSet, envUnset, err := validateProcessEnvironment(req.ProcessEnvironment, req.EnvironmentDirectory != "")
 	if err != nil {
 		return setupError("configuration", err)
@@ -350,7 +377,8 @@ func (c *Client) run(ctx context.Context, req Request, managed *activeContextRun
 		Write: req.Write, ExecutionPolicy: req.ExecutionPolicy, CodexSandbox: req.CodexSandbox,
 		ToolsDisabled: req.ToolsDisabled, AllowedTools: req.AllowedTools, DisallowedTools: req.DisallowedTools,
 		OnUnsupportedTools: req.OnUnsupportedTools, Timeout: timeout, StartedAt: started,
-		NoSalvage: !req.AllowSalvage, MaxWorkers: maxWorkers, Limits: c.limits, Transcript: req.Capture}
+		NoSalvage: !req.AllowSalvage, MaxWorkers: maxWorkers, Limits: c.limits, Transcript: req.Capture,
+		OnTurnInput: req.OnTurnInput}
 	if managed != nil {
 		o.Context = &worker.ContextDispatch{
 			Clean: managed.mode == RuntimeClean, Executable: managed.executable,
