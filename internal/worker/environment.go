@@ -123,6 +123,12 @@ func environmentDirectory(root string) error {
 	return nil
 }
 
+// ValidateEnvironment applies the same layout checks that guard execution to an
+// existing isolated environment root: a clean canonical absolute path, private
+// non-symlink directories, and a recognized environment.json. It reads no
+// credentials and changes nothing.
+func ValidateEnvironment(root string) error { return environmentDirectory(root) }
+
 func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 	if o.EnvironmentDirectory == "" {
 		return func() error { return nil }, nil
