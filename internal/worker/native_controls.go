@@ -29,7 +29,9 @@ type NativeControls struct {
 	PermissionMode, JSONSchema, SkillDirectory                      string
 	CallerContext, Extraction, RestrictedReadOnly                   bool
 	CodexAppServer                                                  bool
-	StreamEnvironment                                               map[string]string
+	// NativeProject enables native instruction and Skill discovery in the owned workspace.
+	NativeProject     bool
+	StreamEnvironment map[string]string
 	// SkillRoots mounts and selects exact directories containing their own regular
 	// SKILL.md; descendants are independent declarations.
 	SkillRoots   []string
@@ -41,6 +43,10 @@ type NativeControls struct {
 func (n *NativeControls) Validate(backend, resume string, toolsDisabled bool) error {
 	if n == nil {
 		return nil
+	}
+	if n.NativeProject && (!n.CallerContext || n.Extraction || n.RestrictedReadOnly || toolsDisabled ||
+		backend == "codex" && !n.CodexAppServer || n.SkillDirectory != "") {
+		return errors.New("native project discovery requires a caller-owned ordinary native turn")
 	}
 	if backend == "codex" {
 		if n.Executable != "" || n.ProfileDirectory != "" || n.FreshSessionID != "" || len(n.StreamEnvironment) > 0 {
@@ -177,7 +183,11 @@ func hostClaudeArgs(o Opts, promptPath string) []string {
 		servers[s.Name] = map[string]any{"type": "stdio", "command": s.Command, "args": append([]string{}, s.Args...)}
 	}
 	mcp, _ := json.Marshal(map[string]any{"mcpServers": servers})
-	args := []string{"--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", string(mcp)}
+	sources := ""
+	if n.NativeProject {
+		sources = "project"
+	}
+	args := []string{"--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--setting-sources", sources, "--strict-mcp-config", "--mcp-config", string(mcp)}
 	if o.Resume != "" {
 		args = append(args, "--resume", o.Resume)
 	} else if n.FreshSessionID != "" {
@@ -192,8 +202,10 @@ func hostClaudeArgs(o Opts, promptPath string) []string {
 	if o.Profile.ReasoningEffort != "" {
 		args = append(args, "--effort", o.Profile.ReasoningEffort)
 	}
-	for _, dir := range o.AddDirs {
-		args = append(args, "--add-dir", dir)
+	if !n.NativeProject {
+		for _, dir := range o.AddDirs {
+			args = append(args, "--add-dir", dir)
+		}
 	}
 	if n.PermissionMode != "" {
 		args = append(args, "--permission-mode", n.PermissionMode)
@@ -218,6 +230,11 @@ func hostClaudeArgs(o Opts, promptPath string) []string {
 		args = append(args, "--json-schema", n.JSONSchema)
 	}
 	settings := map[string]any{"autoMemoryEnabled": false}
+	if n.NativeProject {
+		settings["permissions"] = map[string]any{"additionalDirectories": append([]string{}, o.AddDirs...)}
+		settings["claudeMdExcludes"] = ancestorClaudeInstructions(o.Dir)
+		settings["disableAllHooks"] = true
+	}
 	if len(n.StreamEnvironment) > 0 {
 		settings["env"] = n.StreamEnvironment
 	}
@@ -254,4 +271,16 @@ func hostClaudeInput(o Opts) []byte {
 	}
 	raw, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}})
 	return append(bytes.Clone(raw), '\n')
+}
+
+// Limit native project instructions to the caller-owned working directory.
+func ancestorClaudeInstructions(dir string) []string {
+	var excludes []string
+	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(dir) {
+		for _, file := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules/**"} {
+			excludes = append(excludes, filepath.Join(parent, file))
+		}
+		dir = parent
+	}
+	return excludes
 }

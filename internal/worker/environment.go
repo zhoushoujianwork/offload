@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -131,6 +132,9 @@ func ValidateEnvironment(root string) error { return environmentDirectory(root) 
 
 func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 	if o.EnvironmentDirectory == "" {
+		if o.Native != nil && o.Native.NativeProject {
+			return nil, errors.New("native project discovery requires an isolated environment")
+		}
 		return func() error { return nil }, nil
 	}
 	if o.Profile.UsesNativeAuth() {
@@ -145,6 +149,15 @@ func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 	}
 	if o.Dir != filepath.Join(root, "workspace") {
 		return nil, errors.New("isolated execution requires its empty owned workspace; mount task directories explicitly")
+	}
+	if o.Native != nil && o.Native.NativeProject {
+		name := "CLAUDE.md"
+		if o.Profile.BackendName() == "codex" {
+			name = "AGENTS.md"
+		}
+		if _, err := privateEnvironmentFile(filepath.Join(o.Dir, name)); err != nil {
+			return nil, fmt.Errorf("native project requires a private regular %s: %w", name, err)
+		}
 	}
 	bindingValues := []string{o.ProfileName, o.Profile.BackendName(), o.Profile.CodexAccount, sourceHome}
 	if o.Native != nil && o.Native.CodexAppServer {

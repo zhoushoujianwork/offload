@@ -11,7 +11,9 @@ type NativeControls struct {
 	PermissionMode, JSONSchema, SkillDirectory                      string
 	CallerContext, Extraction, RestrictedReadOnly                   bool
 	CodexAppServer                                                  bool
-	StreamEnvironment                                               map[string]string
+	// NativeProject enables native instruction and Skill discovery in the owned workspace.
+	NativeProject     bool
+	StreamEnvironment map[string]string
 	// SkillRoots mounts and selects exact directories that each contain their own
 	// regular SKILL.md. Descendant directories are not implicitly selected.
 	SkillRoots   []string
@@ -38,7 +40,7 @@ func nativeSnapshot(n *NativeControls) *worker.NativeControls {
 		FreshSessionID: n.FreshSessionID, ForkFromSessionID: n.ForkFromSessionID,
 		PermissionMode: n.PermissionMode, JSONSchema: n.JSONSchema, SkillDirectory: n.SkillDirectory,
 		CallerContext: n.CallerContext, Extraction: n.Extraction, RestrictedReadOnly: n.RestrictedReadOnly,
-		CodexAppServer: n.CodexAppServer, SkillRoots: append([]string(nil), n.SkillRoots...),
+		CodexAppServer: n.CodexAppServer, NativeProject: n.NativeProject, SkillRoots: append([]string(nil), n.SkillRoots...),
 		AllowedTools: append([]string(nil), n.AllowedTools...)}
 	out.StreamEnvironment = make(map[string]string, len(n.StreamEnvironment))
 	for k, v := range n.StreamEnvironment {

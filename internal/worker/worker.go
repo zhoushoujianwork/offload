@@ -156,7 +156,7 @@ var SalvageTimeout = 4 * time.Minute
 func buildArgs(o Opts, promptPath string) []string {
 	if o.Native != nil {
 		args := hostClaudeArgs(o, promptPath)
-		if o.EnvironmentDirectory != "" && !o.Profile.UsesNativeAuth() {
+		if o.EnvironmentDirectory != "" && !o.Profile.UsesNativeAuth() && !o.Native.NativeProject {
 			args = append(args, "--bare")
 		}
 		return args
@@ -295,7 +295,7 @@ func childEnv(base []string, o Opts, token string) []string {
 			env = append(env, "CLAUDE_CONFIG_DIR="+o.Native.ProfileDirectory)
 		}
 		env = append(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
-		if o.Context == nil && !o.Native.Extraction && !o.Native.RestrictedReadOnly && len(o.AddDirs) > 0 {
+		if o.Context == nil && !o.Native.Extraction && !o.Native.RestrictedReadOnly && !o.Native.NativeProject && len(o.AddDirs) > 0 {
 			env = append(env, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1")
 		}
 		for k, v := range o.Native.StreamEnvironment {
