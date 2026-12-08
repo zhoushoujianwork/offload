@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -271,5 +272,55 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"fixtu
 		if strings.Contains(body, leak) {
 			t.Fatalf("process environment value leaked into %s", name)
 		}
+	}
+}
+
+func TestHostEnvironmentReachesNativeProcessWithManagedState(t *testing.T) {
+	for _, backend := range []string{"claude", "codex"} {
+		t.Run(backend, func(t *testing.T) {
+			client := envFixture(t, backend)
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			home := filepath.Join(base, "user")
+			if err := os.Mkdir(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			t.Setenv("OFFLOAD_NATIVE_TEST_MARKER", "user")
+			t.Setenv("CODEX_HOME", home)
+			if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"token":"fixture"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Join(base, "runtime")
+			if _, err := NewEnvironmentAt(root); err != nil {
+				t.Fatal(err)
+			}
+			dump := filepath.Join(base, "env")
+			timeout := time.Minute
+			_, err = client.Run(t.Context(), Request{
+				Directory: filepath.Join(root, "workspace"), EnvironmentDirectory: root, Task: "fixture", Timeout: &timeout,
+				Native:             &NativeControls{CallerContext: true, HostEnvironment: true, PermissionMode: "bypassPermissions"},
+				ProcessEnvironment: &ProcessEnvironment{Set: map[string]string{"ENV_DUMP": dump}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := os.ReadFile(dump)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := "CLAUDE_CONFIG_DIR"
+			if backend == "codex" {
+				key = "CODEX_HOME"
+			}
+			got := strings.Split(string(body), "\n")
+			for _, want := range []string{"HOME=" + home, "OFFLOAD_NATIVE_TEST_MARKER=user", key + "=" + filepath.Join(root, backend)} {
+				if !slices.Contains(got, want) {
+					t.Errorf("child lacks %q", want)
+				}
+			}
+		})
 	}
 }
