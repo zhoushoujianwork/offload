@@ -290,6 +290,11 @@ func childEnv(base []string, o Opts, token string) []string {
 			env = append(env, kv)
 		}
 	}
+	if o.Native != nil && o.Native.HostEnvironment {
+		env = ApplyEnvChanges(env, nil, []string{
+			"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+		})
+	}
 	if o.Native != nil {
 		if o.Native.ProfileDirectory != "" {
 			env = append(env, "CLAUDE_CONFIG_DIR="+o.Native.ProfileDirectory)
@@ -390,7 +395,7 @@ func Run(ctx context.Context, o Opts) (rec history.Record, err error) {
 			return rec, errors.New("isolated Codex account home changed")
 		}
 	}
-	if o.EnvironmentDirectory != "" && rec.Backend != "agy" {
+	if (o.EnvironmentDirectory != "" || o.Native != nil && o.Native.HostEnvironment) && rec.Backend != "agy" {
 		_, setupErr := o.prepareEnvironment(sourceHome)
 		if setupErr != nil {
 			return rec, setupErr
@@ -834,7 +839,7 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 			}
 			cmd = exec.Command(bin, buildCodexAppServerArgs(o)...)
 			cmd.Dir = o.Dir
-			cmd.Env = o.Limits.ApplyEnv(codexChildEnv(o.baseEnvironment(), o.CodexHome, o.Profile.CodexAccount == ""))
+			cmd.Env = o.Limits.ApplyEnv(codexChildEnv(o.baseEnvironment(), o.CodexHome, o.Profile.CodexAccount == "" && (o.Native == nil || !o.Native.HostEnvironment)))
 			stdin, pipeErr := cmd.StdinPipe()
 			if pipeErr != nil {
 				return attempt{runErr: pipeErr}
@@ -865,7 +870,7 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 			}
 			cmd = exec.Command(bin, buildCodexArgs(o)...)
 			cmd.Dir = o.Dir
-			cmd.Env = o.Limits.ApplyEnv(codexChildEnv(o.baseEnvironment(), o.CodexHome, o.Profile.CodexAccount == ""))
+			cmd.Env = o.Limits.ApplyEnv(codexChildEnv(o.baseEnvironment(), o.CodexHome, o.Profile.CodexAccount == "" && (o.Native == nil || !o.Native.HostEnvironment)))
 			prompt, err := os.ReadFile(promptPath)
 			if err != nil {
 				return attempt{runErr: err}

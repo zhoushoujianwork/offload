@@ -32,7 +32,10 @@ type NativeControls struct {
 	// NativeProject enables native instruction and Skill discovery in the selected workspace.
 	NativeProject bool
 	// SharedWorkspace permits a private caller-owned cwd outside the native state directory.
-	SharedWorkspace   bool
+	SharedWorkspace bool
+	// HostEnvironment inherits the host process's user environment while keeping
+	// Claude and Codex state under EnvironmentDirectory.
+	HostEnvironment   bool
 	StreamEnvironment map[string]string
 	// SkillRoots mounts and selects exact directories containing their own regular
 	// SKILL.md; descendants are independent declarations.
@@ -45,6 +48,10 @@ type NativeControls struct {
 func (n *NativeControls) Validate(backend, resume string, toolsDisabled bool) error {
 	if n == nil {
 		return nil
+	}
+	if n.HostEnvironment && (!n.CallerContext || n.Extraction || n.RestrictedReadOnly ||
+		toolsDisabled || n.SharedWorkspace && !n.NativeProject) {
+		return errors.New("host environment requires an ordinary caller-owned native turn with managed state")
 	}
 	if n.SharedWorkspace && (!n.CallerContext || n.Extraction || n.RestrictedReadOnly || toolsDisabled) {
 		return errors.New("a shared workspace requires a caller-owned ordinary native turn")

@@ -1,8 +1,10 @@
 package worker
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -273,5 +275,65 @@ func TestIsolatedNativeStateBindsToPrivateSharedWorkspace(t *testing.T) {
 	}
 	if _, err := prepare(other); err == nil || !strings.Contains(err.Error(), "private directory") {
 		t.Fatalf("non-private cwd was not rejected: %v", err)
+	}
+}
+
+func TestHostEnvironmentInheritsUserEnvironmentAndKeepsNativeState(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostHome := filepath.Join(parent, "host-home")
+	if err := os.Mkdir(hostHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, "auth.json"), []byte(`{"token":"fixture"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", hostHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(hostHome, "config"))
+	t.Setenv("OFFLOAD_FIXTURE_USER_ENV", "present")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(hostHome, "claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(hostHome, "codex"))
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "ambient")
+	for _, backend := range []string{"claude", "codex"} {
+		for _, host := range []bool{false, true} {
+			root := filepath.Join(parent, fmt.Sprintf("%s-%t", backend, host))
+			if _, err := NewEnvironmentAt(root); err != nil {
+				t.Fatal(err)
+			}
+			opts := Opts{ProfileName: "fixture", Profile: config.Profile{Backend: backend},
+				Dir: filepath.Join(root, "workspace"), EnvironmentDirectory: root,
+				Native: &NativeControls{CallerContext: true, HostEnvironment: host}}
+			if _, err := opts.prepareEnvironment(hostHome); err != nil {
+				t.Fatal(err)
+			}
+			env := opts.baseEnvironment()
+			if backend == "claude" {
+				env = childEnv(env, opts, "selected")
+				if !slices.Contains(env, "CLAUDE_CONFIG_DIR="+filepath.Join(root, "claude")) ||
+					slices.Contains(env, "ANTHROPIC_AUTH_TOKEN=ambient") {
+					t.Fatal("Claude state or authentication was inherited")
+				}
+			} else {
+				env = codexChildEnv(env, opts.CodexHome)
+				if !slices.Contains(env, "CODEX_HOME="+filepath.Join(root, "codex")) {
+					t.Fatal("Codex state was inherited")
+				}
+			}
+			wantHome := filepath.Join(root, "home")
+			wantConfig := filepath.Join(root, "config")
+			if host {
+				wantHome, wantConfig = hostHome, filepath.Join(hostHome, "config")
+			}
+			if !slices.Contains(env, "HOME="+wantHome) || !slices.Contains(env, "XDG_CONFIG_HOME="+wantConfig) ||
+				slices.Contains(env, "OFFLOAD_FIXTURE_USER_ENV=present") != host {
+				t.Fatalf("%s did not use the requested user environment", backend)
+			}
+			opts.Native = &NativeControls{CallerContext: true, HostEnvironment: !host}
+			if _, err := opts.prepareEnvironment(hostHome); err == nil {
+				t.Fatal("changing environment mode reused the original native state")
+			}
+		}
 	}
 }
