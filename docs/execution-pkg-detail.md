@@ -220,3 +220,13 @@ including native Bash children in separate sessions; it never selects by command
 name. NativeExitCode is optional actual process exit evidence, distinct from the
 wrapper ExitCode. NativeStderr and original process errors remain private evidence;
 `errors.As` can inspect the original `exec.ExitError`. None proves task acceptance.
+
+## Caller-owned native projects
+
+Set `NativeProject` with `CallerContext` and an isolated environment to
+enable native discovery from its owned workspace. Supply a private regular
+`CLAUDE.md` or `AGENTS.md` there before dispatch. Claude loads project
+Skills from that workspace and receives other resource roots as file access.
+Hooks are disabled for this mode. Codex App Server scopes project instruction
+discovery to the generated `AGENTS.md` root and keeps the caller's exact Skill
+selection. The caller owns content assembly and versioning.

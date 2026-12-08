@@ -458,7 +458,12 @@ func appServerConfig(servers []NativeMCPServer, skills []appServerSkillConfig) m
 
 func appServerThreadParams(o Opts, skills []appServerSkillConfig) map[string]any {
 	roots := append([]string{o.Dir}, o.AddDirs...)
-	params := map[string]any{"cwd": o.Dir, "developerInstructions": string(o.Instructions), "approvalPolicy": "never", "sandbox": "danger-full-access", "runtimeWorkspaceRoots": roots, "config": appServerConfig(o.Native.MCPServers, skills)}
+	config := appServerConfig(o.Native.MCPServers, skills)
+	if o.Native.NativeProject {
+		config["project_doc_max_bytes"] = 32768
+		config["project_root_markers"] = []string{"AGENTS.md"}
+	}
+	params := map[string]any{"cwd": o.Dir, "developerInstructions": string(o.Instructions), "approvalPolicy": "never", "sandbox": "danger-full-access", "runtimeWorkspaceRoots": roots, "config": config}
 	if o.Model != "" {
 		params["model"] = o.Model
 	}
