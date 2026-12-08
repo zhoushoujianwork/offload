@@ -42,6 +42,20 @@ workspace/profile/symlink inputs, preserving independent credential refresh,
 Claude native-directory separation, and an opt-in real Codex two-turn continuation
 using OFFLOAD_ISOLATED_LIVE=1 with TestEnvironmentLiveCodexResume.
 
+## Host user environment
+
+Embedding hosts can set `NativeControls.HostEnvironment` on ordinary native
+turns to inherit the user environment of the Offload process on supported
+hosts. Supply an `EnvironmentDirectory` as usual. Its private Claude and
+Codex directories hold their configuration and sessions. The selected
+profile still controls model authentication. The working directory follows
+the usual environment and shared workspace rules.
+
+This is an explicit opt-in for trusted Agents that may use the host account's
+tools and configuration. Restricted execution keeps its isolated environment.
+Native state binds to the chosen mode and host home, so changing modes
+requires a fresh environment and session.
+
 ## Explicit preset documents
 
 `Request.PresetDocuments` accepts up to four `PresetDocument{Name, Content}`

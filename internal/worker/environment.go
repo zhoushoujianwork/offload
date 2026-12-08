@@ -131,6 +131,18 @@ func environmentDirectory(root string) error {
 func ValidateEnvironment(root string) error { return environmentDirectory(root) }
 
 func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
+	host := o.Native != nil && o.Native.HostEnvironment
+	var hostHome string
+	if host {
+		if o.EnvironmentDirectory == "" || o.Context != nil {
+			return nil, errors.New("host environment requires separate managed native state")
+		}
+		var err error
+		hostHome, err = os.UserHomeDir()
+		if err != nil || !filepath.IsAbs(hostHome) {
+			return nil, errors.New("host environment requires an absolute user HOME")
+		}
+	}
 	if o.EnvironmentDirectory == "" {
 		if o.Native != nil && (o.Native.NativeProject || o.Native.SharedWorkspace) {
 			return nil, errors.New("native project discovery and shared workspaces require an isolated environment")
@@ -170,6 +182,9 @@ func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 		}
 	}
 	bindingValues := []string{o.ProfileName, o.Profile.BackendName(), o.Profile.CodexAccount, sourceHome}
+	if host {
+		bindingValues = append(bindingValues, "host-environment-v1", hostHome)
+	}
 	if shared {
 		bindingValues = append(bindingValues, "shared-workspace-v1", o.Dir)
 	}
@@ -204,15 +219,19 @@ func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	o.environment = []string{"HOME=" + filepath.Join(root, "home"), "XDG_CONFIG_HOME=" + filepath.Join(root, "config"), "XDG_CACHE_HOME=" + filepath.Join(root, "cache"), "XDG_DATA_HOME=" + filepath.Join(root, "data"), "XDG_STATE_HOME=" + filepath.Join(root, "data"), "CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude")}
-	keys := []string{"PATH", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR"}
-	if o.Context != nil && o.Context.Clean {
-		keys = []string{"PATH", "LANG", "LC_ALL"}
-		o.environment = append(o.environment, "TMPDIR="+filepath.Join(root, "cache"))
-	}
-	for _, key := range keys {
-		if value, ok := os.LookupEnv(key); ok {
-			o.environment = append(o.environment, key+"="+value)
+	if host {
+		o.environment = ApplyEnvChanges(os.Environ(), map[string]string{"HOME": hostHome}, nil)
+	} else {
+		o.environment = []string{"HOME=" + filepath.Join(root, "home"), "XDG_CONFIG_HOME=" + filepath.Join(root, "config"), "XDG_CACHE_HOME=" + filepath.Join(root, "cache"), "XDG_DATA_HOME=" + filepath.Join(root, "data"), "XDG_STATE_HOME=" + filepath.Join(root, "data"), "CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude")}
+		keys := []string{"PATH", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+		if o.Context != nil && o.Context.Clean {
+			keys = []string{"PATH", "LANG", "LC_ALL"}
+			o.environment = append(o.environment, "TMPDIR="+filepath.Join(root, "cache"))
+		}
+		for _, key := range keys {
+			if value, ok := os.LookupEnv(key); ok {
+				o.environment = append(o.environment, key+"="+value)
+			}
 		}
 	}
 	if o.Profile.BackendName() != "codex" {
