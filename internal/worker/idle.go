@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -110,9 +111,10 @@ func watchIdle(ctx context.Context, cancel context.CancelCauseFunc, last *atomic
 
 // 只观察当前会话的原生日志，不把其他 worker 的写入计作存活。
 type sessionActivity struct {
-	root  string
-	codex bool
-	sizes map[string]int64
+	root       string
+	claudeTemp string
+	codex      bool
+	sizes      map[string]int64
 }
 
 func newSessionActivity(o Opts) *sessionActivity {
@@ -133,8 +135,17 @@ func newSessionActivity(o Opts) *sessionActivity {
 			root = filepath.Join(home, ".claude")
 		}
 		a.root = filepath.Join(root, "projects")
+		// Claude Code places background tool output under a per-user
+		// temporary directory, independently of the session transcript.
+		if tmp, err := filepath.EvalSymlinks("/tmp"); err == nil {
+			a.claudeTemp = filepath.Join(tmp, "claude-"+strconv.Itoa(os.Getuid()))
+		}
 	}
-	a.grew(o.Resume)
+	session := o.Resume
+	if o.Native != nil && session == "" {
+		session = o.Native.FreshSessionID
+	}
+	a.grew(session)
 	return a
 }
 
@@ -148,8 +159,23 @@ func (a *sessionActivity) grew(session string) bool {
 		pattern = filepath.Join(a.root, "*", "*", "*", "*-"+session+".jsonl")
 	}
 	paths, _ := filepath.Glob(pattern)
+	grew := a.grewFiles(paths, false)
+	if a.claudeTemp != "" {
+		outputs, _ := filepath.Glob(filepath.Join(a.claudeTemp, "*", session, "tasks", "*.output"))
+		grew = a.grewFiles(outputs, true) || grew
+	}
+	return grew
+}
+
+func (a *sessionActivity) grewFiles(paths []string, canonicalOnly bool) bool {
 	grew := false
 	for _, path := range paths {
+		if canonicalOnly {
+			// Reject a link at any component of the temporary task path.
+			if canonical, err := filepath.EvalSymlinks(path); err != nil || canonical != path {
+				continue
+			}
+		}
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			continue

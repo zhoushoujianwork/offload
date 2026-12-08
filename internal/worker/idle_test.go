@@ -135,3 +135,52 @@ func TestSessionBaseline(t *testing.T) {
 		t.Fatal("incorrect growth tracking")
 	}
 }
+
+func TestClaudeBackgroundActivityUsesOnlyCurrentSession(t *testing.T) {
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &sessionActivity{
+		root: filepath.Join(tmp, "claude", "projects"), claudeTemp: filepath.Join(tmp, "tasks"),
+		sizes: make(map[string]int64),
+	}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := filepath.Join(a.claudeTemp, "project", "current", "tasks")
+	output := filepath.Join(current, "tool.output")
+	write(output, "old")
+	a.grew("current") // Establish the starting size for a resumed session.
+	write(filepath.Join(a.claudeTemp, "project", "other", "tasks", "tool.output"), "other session")
+	write(filepath.Join(current, "not-output.txt"), "not tool output")
+	outside := filepath.Join(tmp, "outside.output")
+	write(outside, "unrelated bytes")
+	if err := os.Symlink(outside, filepath.Join(current, "linked.output")); err != nil {
+		t.Fatal(err)
+	}
+	aliasTaskDir := filepath.Join(a.claudeTemp, "alias-project", "current", "tasks")
+	if err := os.MkdirAll(filepath.Dir(aliasTaskDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(outside), aliasTaskDir); err != nil {
+		t.Fatal(err)
+	}
+	if a.grew("current") {
+		t.Fatal("unrelated or pre-existing output counted as activity")
+	}
+	write(output, "new") // Same size, despite a new modification time.
+	if a.grew("current") {
+		t.Fatal("same-size write counted as growth")
+	}
+	write(output, "new output")
+	if !a.grew("current") || a.grew("current") || a.grew("../current") {
+		t.Fatal("wrong current-session output growth")
+	}
+}
