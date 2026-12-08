@@ -29,8 +29,10 @@ type NativeControls struct {
 	PermissionMode, JSONSchema, SkillDirectory                      string
 	CallerContext, Extraction, RestrictedReadOnly                   bool
 	CodexAppServer                                                  bool
-	// NativeProject enables native instruction and Skill discovery in the owned workspace.
-	NativeProject     bool
+	// NativeProject enables native instruction and Skill discovery in the selected workspace.
+	NativeProject bool
+	// SharedWorkspace permits a private caller-owned cwd outside the native state directory.
+	SharedWorkspace   bool
 	StreamEnvironment map[string]string
 	// SkillRoots mounts and selects exact directories containing their own regular
 	// SKILL.md; descendants are independent declarations.
@@ -43,6 +45,13 @@ type NativeControls struct {
 func (n *NativeControls) Validate(backend, resume string, toolsDisabled bool) error {
 	if n == nil {
 		return nil
+	}
+	if n.SharedWorkspace && (!n.CallerContext || n.Extraction || n.RestrictedReadOnly || toolsDisabled) {
+		return errors.New("a shared workspace requires a caller-owned ordinary native turn")
+	}
+	if n.SharedWorkspace && !n.NativeProject && (backend == "codex" && !n.CodexAppServer ||
+		backend == "claude" && n.PermissionMode != "dontAsk") {
+		return errors.New("a shared workspace without project discovery requires a scoped native turn")
 	}
 	if n.NativeProject && (!n.CallerContext || n.Extraction || n.RestrictedReadOnly || toolsDisabled ||
 		backend == "codex" && !n.CodexAppServer || n.SkillDirectory != "") {
@@ -110,7 +119,7 @@ func (n *NativeControls) Validate(backend, resume string, toolsDisabled bool) er
 	if resume != "" && (n.FreshSessionID != "" || n.ForkFromSessionID != "") || n.ForkFromSessionID != "" && n.ForkFromSessionID == n.FreshSessionID {
 		return errors.New("native fresh, resume and fork identities conflict")
 	}
-	if n.PermissionMode != "" && n.PermissionMode != "default" && n.PermissionMode != "bypassPermissions" && !(n.RestrictedReadOnly && n.PermissionMode == "dontAsk") {
+	if n.PermissionMode != "" && n.PermissionMode != "default" && n.PermissionMode != "bypassPermissions" && !((n.RestrictedReadOnly || n.SharedWorkspace && !n.NativeProject) && n.PermissionMode == "dontAsk") {
 		return errors.New("unsupported native permission mode")
 	}
 	if toolsDisabled && (len(n.AllowedTools) > 0 || len(n.MCPServers) > 0 || n.SkillDirectory != "") {
@@ -202,7 +211,7 @@ func hostClaudeArgs(o Opts, promptPath string) []string {
 	if o.Profile.ReasoningEffort != "" {
 		args = append(args, "--effort", o.Profile.ReasoningEffort)
 	}
-	if !n.NativeProject {
+	if !n.NativeProject && !n.SharedWorkspace {
 		for _, dir := range o.AddDirs {
 			args = append(args, "--add-dir", dir)
 		}
@@ -233,6 +242,13 @@ func hostClaudeArgs(o Opts, promptPath string) []string {
 	if n.NativeProject {
 		settings["permissions"] = map[string]any{"additionalDirectories": append([]string{}, o.AddDirs...)}
 		settings["claudeMdExcludes"] = ancestorClaudeInstructions(o.Dir)
+		settings["disableAllHooks"] = true
+	}
+	if n.SharedWorkspace && !n.NativeProject {
+		args = append(args, "--tools", "Read", "--disable-slash-commands", "--no-chrome")
+		settings["permissions"] = map[string]any{"additionalDirectories": append([]string{}, o.AddDirs...)}
+		settings["claudeMdExcludes"] = append(ancestorClaudeInstructions(o.Dir),
+			filepath.Join(o.Dir, "CLAUDE.md"), filepath.Join(o.Dir, "CLAUDE.local.md"))
 		settings["disableAllHooks"] = true
 	}
 	if len(n.StreamEnvironment) > 0 {

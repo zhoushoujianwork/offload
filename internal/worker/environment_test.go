@@ -227,3 +227,51 @@ func TestLinkedIsolatedAuthenticationRejectsDifferentAccount(t *testing.T) {
 		t.Fatal("mismatched auth overwritten")
 	}
 }
+
+func TestIsolatedNativeStateBindsToPrivateSharedWorkspace(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(parent, "state")
+	if _, err := NewEnvironmentAt(root); err != nil {
+		t.Fatal(err)
+	}
+	cwd := filepath.Join(parent, "shared")
+	other := filepath.Join(parent, "other")
+	for _, path := range []string{cwd, other} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := t.TempDir()
+	opts := Opts{ProfileName: "shared", Profile: config.Profile{Backend: "claude"}, Dir: cwd, EnvironmentDirectory: root}
+	if _, err := opts.prepareEnvironment(source); err == nil {
+		t.Fatal("accepted an unrequested external cwd")
+	}
+	prepare := func(dir string) (func() error, error) {
+		request := opts
+		request.Dir = dir
+		request.Native = &NativeControls{CallerContext: true, SharedWorkspace: true, PermissionMode: "dontAsk"}
+		return request.prepareEnvironment(source)
+	}
+	if _, err := prepare(cwd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepare(other); err == nil || !strings.Contains(err.Error(), "another execution profile or account") {
+		t.Fatal("accepted a different cwd for the original native state")
+	}
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink(cwd, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepare(alias); err == nil {
+		t.Fatal("accepted a symlink to the shared cwd")
+	}
+	if err := os.Chmod(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepare(other); err == nil || !strings.Contains(err.Error(), "private directory") {
+		t.Fatalf("non-private cwd was not rejected: %v", err)
+	}
+}
