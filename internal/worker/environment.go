@@ -132,8 +132,8 @@ func ValidateEnvironment(root string) error { return environmentDirectory(root) 
 
 func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 	if o.EnvironmentDirectory == "" {
-		if o.Native != nil && o.Native.NativeProject {
-			return nil, errors.New("native project discovery requires an isolated environment")
+		if o.Native != nil && (o.Native.NativeProject || o.Native.SharedWorkspace) {
+			return nil, errors.New("native project discovery and shared workspaces require an isolated environment")
 		}
 		return func() error { return nil }, nil
 	}
@@ -147,8 +147,18 @@ func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 	if o.Native != nil && o.Native.ProfileDirectory != "" {
 		return nil, errors.New("an explicit native profile cannot be combined with an isolated environment")
 	}
-	if o.Dir != filepath.Join(root, "workspace") {
-		return nil, errors.New("isolated execution requires its empty owned workspace; mount task directories explicitly")
+	shared := o.Native != nil && o.Native.SharedWorkspace
+	if shared {
+		dir, err := filepath.EvalSymlinks(o.Dir)
+		if err != nil || !filepath.IsAbs(o.Dir) || dir != o.Dir {
+			return nil, errors.New("a shared workspace must be a canonical absolute directory")
+		}
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return nil, errors.New("a shared workspace must be a private directory")
+		}
+	} else if o.Dir != filepath.Join(root, "workspace") {
+		return nil, errors.New("isolated execution requires its owned workspace; mount task directories explicitly")
 	}
 	if o.Native != nil && o.Native.NativeProject {
 		name := "CLAUDE.md"
@@ -160,6 +170,9 @@ func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 		}
 	}
 	bindingValues := []string{o.ProfileName, o.Profile.BackendName(), o.Profile.CodexAccount, sourceHome}
+	if shared {
+		bindingValues = append(bindingValues, "shared-workspace-v1", o.Dir)
+	}
 	if o.Native != nil && o.Native.CodexAppServer {
 		manifest, err := exactSkillManifest(o.Native.SkillRoots)
 		if err != nil {

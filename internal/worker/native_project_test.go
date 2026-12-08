@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -48,5 +49,31 @@ func TestNativeCodexProjectConstrainsDiscovery(t *testing.T) {
 	if !slices.Contains(args, `project_root_markers=["AGENTS.md"]`) || settings["project_doc_max_bytes"] != 32768 ||
 		!slices.Equal(settings["project_root_markers"].([]string), []string{"AGENTS.md"}) {
 		t.Fatalf("native project discovery escapes the owned directory: %v %v", args, params)
+	}
+}
+
+func TestSharedWorkspaceScopedHarnessOptions(t *testing.T) {
+	claude := Opts{Dir: "/agent/workspace", AddDirs: []string{"/skills/evaluate"},
+		Native: &NativeControls{CallerContext: true, SharedWorkspace: true, PermissionMode: "dontAsk"}}
+	if err := claude.Native.Validate("claude", "", false); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(hostClaudeArgs(claude, "/instructions"), " ")
+	for _, want := range []string{"--tools Read", "--permission-mode dontAsk", "claudeMdExcludes", "/agent/workspace/CLAUDE.md"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("missing %q in %s", want, args)
+		}
+	}
+	if strings.Contains(args, "--add-dir") || strings.Contains(args, "--setting-sources project") {
+		t.Fatalf("scoped turn enabled project discovery: %s", args)
+	}
+	codex := Opts{Dir: "/agent/workspace",
+		Native: &NativeControls{CallerContext: true, SharedWorkspace: true, CodexAppServer: true, PermissionMode: "bypassPermissions"}}
+	if err := codex.Native.Validate("codex", "", false); err != nil {
+		t.Fatal(err)
+	}
+	params := appServerThreadParams(codex, nil)
+	if params["sandbox"] != "read-only" || params["config"].(map[string]any)["project_doc_max_bytes"] != 0 {
+		t.Fatalf("unexpected scoped App Server turn: %v", params)
 	}
 }
