@@ -50,7 +50,7 @@ func (n *NativeControls) Validate(backend, resume string, toolsDisabled bool) er
 		return nil
 	}
 	if n.HostEnvironment && (!n.CallerContext || n.Extraction || n.RestrictedReadOnly ||
-		toolsDisabled || n.SharedWorkspace && !n.NativeProject || n.ProfileDirectory != "") {
+		toolsDisabled || n.SharedWorkspace && !n.NativeProject) {
 		return errors.New("host environment requires an ordinary caller-owned native turn with managed state")
 	}
 	if n.SharedWorkspace && (!n.CallerContext || n.Extraction || n.RestrictedReadOnly || toolsDisabled) {
