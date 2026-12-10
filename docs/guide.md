@@ -88,6 +88,28 @@ By default, Codex runs with `--dangerously-bypass-approvals-and-sandbox` for bot
 
 Interrupted Codex runs retain progress and a resume command. Automatic tool-less salvage is supported only for Claude.
 
+### Discover and select a model for one run
+
+```sh
+offload profiles --json
+offload profile models agy --json
+offload -p agy -m gemini-4-hydrogen "Summarize the test layout."
+```
+
+Query each profile by name or alias. Use an ID from `models[].id` with
+`-m` or with `execution.Request.Model` in Go. The override applies to that
+run and does not edit the profile. Go callers can query the same catalog with
+`execution.ListProfileModels`.
+
+Discovery uses Antigravity ACP model selections, Codex app-server
+`model/list` scoped to the selected account, Claude Code's native model
+picker, or the configured Claude gateway's `GET /v1/models`. Native catalogs
+describe what the harness advertises and a provider may still reject a
+selection. Catalog discovery sends no task prompt. If a backend does not
+provide a catalog, JSON returns `status: "unavailable"`, a reason, and an
+empty `models` array. `configured_model` independently reports the profile's
+saved model, and `backend_default` is populated when the backend reports one.
+
 ### Antigravity workers
 
 An `agy` profile launches `agy acp` with the working directory and any `--add-dir` paths. An optional `model` or `-m` selects a model ID offered by Antigravity. An optional `reasoning_effort` or `-effort` selects a thinking level available for that model. Follow-up runs use `offload -r <session>`. See the [Antigravity CLI quick start](../README.md#antigravity-cli) for profile setup and permissions.

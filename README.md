@@ -62,6 +62,7 @@ not enforce Offload tool lists or report per-run token usage or cost.
 
 ```sh
 offload profiles                         # list profiles
+offload profile models agy --json        # list IDs accepted by -m for this profile
 offload -p codex -json "Inspect this project without editing files."
 offload -w -d /path/to/project "Apply the agreed fix and run the relevant tests."
 offload -r <session> "Review the previous change for edge cases."

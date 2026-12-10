@@ -365,15 +365,19 @@ func appServerTurnParams(o Opts, threadID string, roots []string) map[string]any
 	return map[string]any{"threadId": threadID, "input": input, "cwd": o.Dir, "runtimeWorkspaceRoots": roots}
 }
 
+func (p *appServerParser) handshake() error {
+	if _, err := p.request("initialize", map[string]any{"clientInfo": map[string]any{"name": "offload", "title": "Offload", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}); err != nil {
+		return err
+	}
+	return p.write(map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}})
+}
+
 func (p *appServerParser) initializeExactSkills() error {
 	manifest, err := exactSkillManifest(p.o.Native.SkillRoots)
 	if err != nil {
 		return err
 	}
-	if _, err := p.request("initialize", map[string]any{"clientInfo": map[string]any{"name": "offload", "title": "Offload", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}); err != nil {
-		return err
-	}
-	if err := p.write(map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}}); err != nil {
+	if err := p.handshake(); err != nil {
 		return err
 	}
 	extraRoots := append([]string{}, p.o.Native.SkillRoots...)

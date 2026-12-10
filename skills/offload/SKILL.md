@@ -35,6 +35,8 @@ For a new run, normally omit `-p`, `-m`, `-effort`, and `-fast`. A bare `offload
 
 Use `offload profiles --json` to inspect the active selection or diagnose a failure, not to rotate among usable profiles. Its optional `use_for` field is descriptive metadata; it must not override a usable active default. Never randomly choose or proactively rotate profiles or accounts, and never silently change provider, model, effort, or tier.
 
+When the caller requests a model choice for a specific profile, run `offload profile models <profile> --json`. Present the returned model names and use the selected `models[].id` with `offload -p <profile> -m <model-id>`. If the catalog is unavailable, report the reason and any saved model. The override is for that run.
+
 Override only for an explicit user request, a concrete task incompatibility, or a verified default failure with a user-authorized compatible fallback. Explain the reason whenever you override:
 
    - `-p <profile>` selects an explicit profile for the run.

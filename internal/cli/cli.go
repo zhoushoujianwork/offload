@@ -62,6 +62,8 @@ usage:
                                 run tasks later or repeatedly (offload schedule help)
   offload profiles [--json]     list profiles (* = the one a run would use)
   offload profile save --json   create or edit a profile from a JSON request on stdin
+  offload profile models <profile> [--json]
+                                discover model IDs to pass to -m for a single run
   offload default [profile]     show or set the saved default profile
   offload default --caller ID [profile|--clear]
                                 show, set or clear (--clear) the profile new runs with --caller ID use
