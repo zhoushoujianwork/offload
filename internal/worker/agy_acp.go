@@ -35,6 +35,7 @@ type agyACP struct {
 	processDone chan struct{}
 	done        chan error
 	nextID      int
+	editSession string
 
 	mu     sync.Mutex
 	s      streamSummary
@@ -218,21 +219,35 @@ func (p *agyACP) answer(msg jsonRPCMessage) error {
 	reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID}
 	switch msg.Method {
 	case "session/request_permission":
-		p.mu.Lock()
-		p.s.Denials++
-		p.mu.Unlock()
-		// Deny this action without modifying the user's persistent rules.
-		outcome := map[string]string{"outcome": "cancelled"}
 		var params struct {
-			Options []struct{ Kind, OptionID string }
+			SessionID string
+			ToolCall  struct{ Kind string }
+			Options   []struct{ Kind, OptionID string }
 		}
+		var allow, reject string
 		if json.Unmarshal(msg.Params, &params) == nil {
 			for _, option := range params.Options {
-				if option.Kind == "reject_once" && option.OptionID != "" {
-					outcome = map[string]string{"outcome": "selected", "optionId": option.OptionID}
-					break
+				switch option.Kind {
+				case "allow_once":
+					allow = firstNonEmpty(allow, option.OptionID)
+				case "reject_once":
+					reject = firstNonEmpty(reject, option.OptionID)
 				}
 			}
+		}
+		// Scope authorization to individual edits in this write turn.
+		selected := reject
+		if allow != "" && p.editSession != "" && params.SessionID == p.editSession &&
+			params.ToolCall.Kind == "edit" && p.ctx.Err() == nil {
+			selected = allow
+		} else {
+			p.mu.Lock()
+			p.s.Denials++
+			p.mu.Unlock()
+		}
+		outcome := map[string]string{"outcome": "cancelled"}
+		if selected != "" {
+			outcome = map[string]string{"outcome": "selected", "optionId": selected}
 		}
 		reply["result"] = map[string]any{"outcome": outcome}
 	default:
@@ -330,6 +345,9 @@ func (p *agyACP) run(o Opts, prompt string) error {
 	}
 
 	var turn struct{ StopReason string }
+	if o.Write {
+		p.editSession = id
+	}
 	if err := p.request("session/prompt", map[string]any{
 		"sessionId": id, "prompt": []map[string]string{{"type": "text", "text": prompt}},
 	}, &turn); err != nil {

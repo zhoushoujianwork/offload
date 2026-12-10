@@ -110,7 +110,7 @@ type Request struct {
 	AdditionalDirectories []string
 	Instructions          []byte
 	InstructionsFile      string
-	Write                 bool // Intent, never permission or filesystem containment.
+	Write                 bool // File-change authorization, including Antigravity ACP edit requests; does not add filesystem containment.
 	ExecutionPolicy       string
 	CodexSandbox          string
 	ToolsDisabled         bool

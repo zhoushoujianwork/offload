@@ -193,7 +193,7 @@ func cmdRunSaved(args []string, stdin io.Reader, stdout, stderr io.Writer, paren
 	model := fs.String("m", "", "override the profile's model")
 	effort := fs.String("effort", "", "override the profile's reasoning effort for this run")
 	fast := fs.Bool("fast", false, "for this run: -fast uses the priority (fast) service tier, -fast=false the default tier; Codex profiles only")
-	write := fs.Bool("w", false, "task intent: the task may modify files (default: told to stay read-only). Instruction only; offload adds no tool or sandbox limits either way")
+	write := fs.Bool("w", false, "authorize file changes for this task (default: told to stay read-only); also permits individual Antigravity edit requests")
 	resume := fs.String("r", "", "resume a session id; reuses its original dir unless -d is given")
 	threadKey := fs.String("thread", "", "continue a named conversation: the first run with a key starts a session, later runs with the same key (and directory) resume it; cannot be combined with -r")
 	threadReset := fs.Bool("thread-reset", false, "with -thread: start a new session for the key instead of resuming its saved one")

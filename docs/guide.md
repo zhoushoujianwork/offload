@@ -396,7 +396,7 @@ offload version
   -m model     override the profile's model
   -effort level  override the profile's reasoning effort for this run
   -fast        Codex only: priority (fast) tier for this run; -fast=false uses the default tier
-  -w           task intent: the task may modify files (default: told to stay read-only); instruction only, no tool or sandbox limit either way
+  -w           authorize file changes for this task; also permits individual Antigravity edit requests
   -r session   resume a session; reuses its original dir unless -d is given
   -thread key  continue a named conversation: first run starts a session, later runs with the key (and dir) resume it; not combinable with -r
   -thread-reset  with -thread: start a new session for the key instead of resuming
@@ -648,15 +648,16 @@ Failures can also include an `error` field. Worker error types and messages are 
 
 ### Permissions
 
-By default, offload imposes no permission restrictions on workers, so commands can run headlessly where nobody can answer a prompt. The opt-in `managed-development` policy and explicit Claude tool controls retain their configured restrictions.
+Default-policy worker permissions depend on the backend. The opt-in `managed-development` policy and explicit Claude tool controls retain their configured restrictions.
 
 | Backend | What offload passes (fresh and resumed runs, with or without `-w`) |
 |---|---|
 | Claude, default policy without explicit tool controls | `--dangerously-skip-permissions`; no `--allowedTools`, `--disallowedTools`, `acceptEdits` or tool subset |
 | Claude, salvage report step only | `--dangerously-skip-permissions` and `--tools ""` (tool-less by design, so it only writes a report) |
 | Codex, default policy | `--dangerously-bypass-approvals-and-sandbox` |
+| Antigravity, default policy | `agy acp`; offload approves individual file edit requests when the run authorizes writes |
 
-In the default policy, `-w` is a task-intent flag kept for backward compatibility. Without it the worker is told in its prompt not to modify files; with it that sentence is left out. That is an instruction to the model, never a tool or sandbox barrier, so the task text is the real scope control. State the allowed files and actions, and say explicitly whether commits, pushes, deletions, installs, network calls or configuration changes are authorized. A worker can run commands, change files and use the network wherever the parent host and the user account allow.
+In the default policy, `-w` authorizes the task to modify files. Without it the worker is told in its prompt to stay read-only. Antigravity workers also use this setting to approve one-time ACP edit requests during the current turn. Offload adds no filesystem confinement through this flag. State the allowed files and actions in the task.
 
 The parent host's permissions, the operating system, network access and credentials still apply, and a step can fail on them. offload does not guarantee that a worker will succeed. Inspect the actual diff and run checks yourself after a worker edits files.
 
