@@ -53,10 +53,13 @@ offload -p agy "Inspect this project and summarize its entry points."
 offload -r <session> "Continue the previous review."
 ```
 
-Leave the model and reasoning effort empty to use Antigravity's defaults. Tool
-permissions follow Antigravity's settings, and Offload denies requests that would
-need interactive approval. This backend uses the default execution policy and does
-not enforce Offload tool lists or report per-run token usage or cost.
+Leave the model and reasoning effort empty to use Antigravity's defaults. Native
+Antigravity settings still apply: passing `-w` approves individual file edit
+requests (`allow_once`), while other interactive permission requests are rejected.
+Pass `-w` with `offload -r` to authorize edits for a new follow-up task.
+`offload resume --id` reuses the original task's saved settings.
+This backend uses the default execution policy and does not enforce Offload tool
+lists or report per-run token usage or cost.
 
 ## Everyday commands
 
