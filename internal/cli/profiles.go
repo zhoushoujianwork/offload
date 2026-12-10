@@ -361,6 +361,9 @@ func applyProfileRequest(p config.Profile, req profileSaveRequest) (config.Profi
 // cmdProfile handles `offload profile save --json`. Creating selects the new profile as default
 // (SaveProfile semantics); editing keeps the saved default. Names are exact and immutable.
 func cmdProfile(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) >= 1 && args[0] == "models" {
+		return cmdProfileModels(args[1:], stdout, stderr)
+	}
 	if len(args) >= 1 && (args[0] == "disable" || args[0] == "enable" || args[0] == "delete") {
 		return cmdProfileLifecycle(args, stdout, stderr)
 	}

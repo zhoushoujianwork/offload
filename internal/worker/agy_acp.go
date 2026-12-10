@@ -243,11 +243,39 @@ func (p *agyACP) answer(msg jsonRPCMessage) error {
 
 type agyConfigOption struct {
 	ID, Category, CurrentValue string
+	Options                    []struct {
+		Value, Name string
+		Options     []struct{ Value, Name string }
+	}
+}
+
+func (o agyConfigOption) isModel() bool { return o.Category == "model" || o.ID == "model" }
+
+type agyInitializeResult struct {
+	ProtocolVersion   int
+	AgentCapabilities struct {
+		SessionCapabilities struct{ Resume json.RawMessage }
+	}
+}
+
+type agySessionResult struct {
+	SessionID     string
+	ConfigOptions []agyConfigOption
+	Models        struct{ CurrentModelID string }
+}
+
+func (p *agyACP) initialize() (agyInitializeResult, error) {
+	var result agyInitializeResult
+	err := p.request("initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}, &result)
+	if err == nil && result.ProtocolVersion != 1 {
+		err = fmt.Errorf("Antigravity ACP returned unsupported protocol version %d", result.ProtocolVersion)
+	}
+	return result, err
 }
 
 func (p *agyACP) setModelLocked(options []agyConfigOption, fallback string) {
 	for _, option := range options {
-		if option.Category == "model" || option.ID == "model" {
+		if option.isModel() {
 			fallback = firstNonEmpty(option.CurrentValue, fallback)
 			break
 		}
@@ -256,17 +284,9 @@ func (p *agyACP) setModelLocked(options []agyConfigOption, fallback string) {
 }
 
 func (p *agyACP) run(o Opts, prompt string) error {
-	var initialize struct {
-		ProtocolVersion   int
-		AgentCapabilities struct {
-			SessionCapabilities struct{ Resume json.RawMessage }
-		}
-	}
-	if err := p.request("initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}, &initialize); err != nil {
+	initialize, err := p.initialize()
+	if err != nil {
 		return err
-	}
-	if initialize.ProtocolVersion != 1 {
-		return fmt.Errorf("Antigravity ACP returned unsupported protocol version %d", initialize.ProtocolVersion)
 	}
 	params := map[string]any{"cwd": o.Dir, "mcpServers": []any{}}
 	method := "session/new"
@@ -276,11 +296,7 @@ func (p *agyACP) run(o Opts, prompt string) error {
 		}
 		method, params["sessionId"] = "session/resume", o.Resume
 	}
-	var session struct {
-		SessionID     string
-		ConfigOptions []agyConfigOption
-		Models        struct{ CurrentModelID string }
-	}
+	var session agySessionResult
 	if err := p.request(method, params, &session); err != nil {
 		return err
 	}
