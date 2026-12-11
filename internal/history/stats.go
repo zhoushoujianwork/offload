@@ -262,22 +262,33 @@ func (a *statsAcc) add(r Record, elapsedOK bool) {
 // total_cost_usd is a session-cumulative figure, so a Claude record from before the accounting
 // recorded CumulativeCostUSD may hold an overlapping session total, and summing such records
 // double counts. A salvaged run's cost is never accepted: it is incomplete and may be a session
-// total. A cost is accepted only for Codex runs, or when the record carries a
-// CumulativeCostUSD snapshot (the run cost was then derived and validated against it).
+// total. A cost is accepted only for Codex runs, trusted run-scoped Antigravity API-baseline
+// estimates with pricing provenance, or when the record carries a CumulativeCostUSD snapshot
+// (the run cost was then derived and validated against it).
 func runCost(r Record) *float64 {
 	if r.Salvaged || r.UsageScope == "partial_run" || r.CostUSD == nil || !ValidCost(*r.CostUSD) {
 		return nil
 	}
-	if r.Backend != "codex" && r.CumulativeCostUSD == nil {
-		return nil
+	switch r.Backend {
+	case "codex":
+	case agyBackend:
+		if !trustedAgyCost(r) {
+			return nil
+		}
+	default:
+		if r.CumulativeCostUSD == nil {
+			return nil
+		}
 	}
 	v := *r.CostUSD
 	return &v
 }
 
-// legacyCost reports a valid recorded cost that runCost refuses.
+// legacyCost reports a valid recorded cost that runCost refuses because it may be a legacy
+// Claude session-cumulative total.
 func legacyCost(r Record) bool {
-	return r.CostUSD != nil && ValidCost(*r.CostUSD) && runCost(r) == nil
+	return !r.Salvaged && r.UsageScope != "partial_run" && (r.Backend == "" || r.Backend == "claude") &&
+		r.CostUSD != nil && ValidCost(*r.CostUSD) && runCost(r) == nil
 }
 
 // runUsage returns the run's own usage. CumulativeUsage is a session total and is never used.

@@ -612,9 +612,13 @@ func printRun(rec history.Record, logPath string, jsonOutput bool, stdout, stder
 	if rec.Cleanup != "" {
 		errText += " cleanup=" + text.OneLine(rec.Cleanup)
 	}
-	fmt.Fprintf(stderr, "[offload] %s exit_code=%s %s/%s turns=%d estimated_cost=%s elapsed=%s%s session=%s%s%s\n",
+	usageText := ""
+	if rec.Backend == "agy" && rec.UsageScope == "run" && rec.Usage != nil {
+		usageText = " " + compactUsage(rec)
+	}
+	fmt.Fprintf(stderr, "[offload] %s exit_code=%s %s/%s turns=%d estimated_cost=%s elapsed=%s%s session=%s%s%s%s\n",
 		rec.Status, exitText(rec), rec.Profile, rec.Model, rec.Turns, costText(rec), elapsedText(rec), waitText(rec),
-		firstNonEmpty(rec.Session, "-"), errText, warning)
+		firstNonEmpty(rec.Session, "-"), usageText, errText, warning)
 	if rec.ExitCode != nil {
 		return *rec.ExitCode
 	}

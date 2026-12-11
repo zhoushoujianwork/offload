@@ -59,7 +59,10 @@ including resumes.
 Pass `-w` with `offload -r` to authorize edits for a new follow-up task.
 `offload resume --id` reuses the original task's saved settings.
 This backend uses the default execution policy and does not enforce Offload tool
-lists or report per-run token usage or cost.
+lists. Completed ACP turns record validated input, cache and output tokens for
+the current run. When ACP identifies Gemini 4 Neon and reports compatible token
+counts, Offload shows the Gemini API Standard cost estimate.
+[Token and pricing details](docs/guide.md#cost-and-elapsed-time)
 
 ### Worker permissions
 
