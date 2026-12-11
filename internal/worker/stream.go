@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zhoushoujianwork/offload/internal/history"
 	"github.com/zhoushoujianwork/offload/internal/text"
 )
 
@@ -12,14 +13,16 @@ import (
 // "result" event only exists when the worker finishes by itself; a worker killed by the timeout
 // leaves just the events below, which is still enough to resume its session.
 type streamSummary struct {
-	ObservedModel string
-	Session       string
-	Events        int
-	ToolCalls     int
-	Denials       int
-	LastText      string
-	LastTools     []string
-	Result        *claudeResult
+	ObservedModel       string
+	Session             string
+	Events              int
+	ToolCalls           int
+	Denials             int
+	LastText            string
+	LastTools           []string
+	Result              *claudeResult
+	AgyUsage            *history.TokenUsage
+	AgyUsageUnavailable string
 }
 
 const lastToolsKept = 5
@@ -36,9 +39,13 @@ type claudeParser struct {
 
 func (p *claudeParser) summary() streamSummary { return p.s.clone() }
 
-// clone copies the one slice a caller could otherwise see change underneath it.
+// clone copies the fields a caller could otherwise see change underneath it.
 func (s streamSummary) clone() streamSummary {
 	s.LastTools = append([]string(nil), s.LastTools...)
+	if s.AgyUsage != nil {
+		u := *s.AgyUsage
+		s.AgyUsage = &u
+	}
 	return s
 }
 

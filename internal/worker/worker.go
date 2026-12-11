@@ -367,8 +367,9 @@ func Run(ctx context.Context, o Opts) (rec history.Record, err error) {
 	}
 	if rec.Backend == "agy" {
 		rec.NativeProtocol = AgyProtocol
-		rec.UsageUnavailable = "Antigravity ACP emitted no trusted per-run token usage"
-		rec.CostUnavailable = "Antigravity ACP emitted no trusted per-run cost"
+		rec.CostIsEstimate = false
+		rec.UsageUnavailable = agyUsageUnavailableDefault
+		rec.CostUnavailable = agyCostUnavailable
 	}
 	if rec.Backend == "claude" {
 		rec.ClaudeHome = os.Getenv("CLAUDE_CONFIG_DIR")
@@ -737,6 +738,9 @@ func Run(ctx context.Context, o Opts) (rec history.Record, err error) {
 	}
 	if !res.IsError && a.runErr == nil && a.cause == nil {
 		rec.Status = "ok"
+		if rec.Backend == "agy" {
+			applyAgyAccounting(&rec, s)
+		}
 	} else {
 		if res.IsError && res.ErrorKind != "" && rec.ErrorKind == "execution" {
 			rec.ErrorKind = res.ErrorKind

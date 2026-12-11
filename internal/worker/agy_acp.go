@@ -11,10 +11,18 @@ import (
 	"sync"
 
 	"github.com/zhoushoujianwork/offload/internal/config"
+	"github.com/zhoushoujianwork/offload/internal/history"
 	"github.com/zhoushoujianwork/offload/internal/text"
 )
 
-const AgyProtocol = "acp"
+const (
+	AgyProtocol                = "acp"
+	agyUsageSource             = "agy_acp_prompt"
+	agyUsageUnavailableDefault = "Antigravity ACP emitted no trusted per-run token usage"
+	agyUsageUnavailableMissing = "Antigravity ACP session/prompt result had no usage object"
+	agyUsageUnavailableInvalid = "Antigravity ACP session/prompt usage is incomplete, negative, overflowing, inconsistent, or malformed"
+	agyCostUnavailable         = "Antigravity ACP has no trusted USD cost source"
+)
 
 func agyArgs(o Opts) []string {
 	args := []string{"acp", "--dangerously-skip-permissions"}
@@ -344,7 +352,10 @@ func (p *agyACP) run(o Opts, prompt string) error {
 		p.mu.Unlock()
 	}
 
-	var turn struct{ StopReason string }
+	var turn struct {
+		StopReason string          `json:"stopReason"`
+		Usage      json.RawMessage `json:"usage"`
+	}
 	if o.Write {
 		p.editSession = id
 	}
@@ -363,7 +374,69 @@ func (p *agyACP) run(o Opts, prompt string) error {
 	} else if report == "" {
 		result.IsError = true
 		result.Errors = []string{"Antigravity ACP completed without a text report"}
+	} else {
+		p.s.AgyUsage, p.s.AgyUsageUnavailable = decodeAgyPromptUsage(turn.Usage)
 	}
 	p.s.Result = result
 	return nil
+}
+
+// decodeAgyPromptUsage validates and normalizes an Antigravity ACP session/prompt usage object.
+// Live agy reports inputTokens uncached, cachedReadTokens and cachedWriteTokens separately,
+// outputTokens inclusive of thoughtTokens, and totalTokens equal to the four-part sum.
+func decodeAgyPromptUsage(raw json.RawMessage) (*history.TokenUsage, string) {
+	if isNull(raw) {
+		return nil, agyUsageUnavailableMissing
+	}
+	var v struct {
+		Input       *int64 `json:"inputTokens"`
+		Output      *int64 `json:"outputTokens"`
+		CachedRead  *int64 `json:"cachedReadTokens"`
+		CachedWrite *int64 `json:"cachedWriteTokens"`
+		Thought     *int64 `json:"thoughtTokens"`
+		Total       *int64 `json:"totalTokens"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return nil, agyUsageUnavailableInvalid
+	}
+	if v.Input == nil || v.Output == nil || v.CachedRead == nil || v.CachedWrite == nil || v.Total == nil {
+		return nil, agyUsageUnavailableInvalid
+	}
+	if *v.Input < 0 || *v.Output < 0 || *v.CachedRead < 0 || *v.CachedWrite < 0 || *v.Total < 0 {
+		return nil, agyUsageUnavailableInvalid
+	}
+	if v.Thought != nil && (*v.Thought < 0 || *v.Thought > *v.Output) {
+		return nil, agyUsageUnavailableInvalid
+	}
+	input, ok := addInt64(*v.Input, *v.CachedRead)
+	if !ok {
+		return nil, agyUsageUnavailableInvalid
+	}
+	input, ok = addInt64(input, *v.CachedWrite)
+	if !ok {
+		return nil, agyUsageUnavailableInvalid
+	}
+	total, ok := addInt64(input, *v.Output)
+	if !ok || total != *v.Total {
+		return nil, agyUsageUnavailableInvalid
+	}
+	return &history.TokenUsage{
+		Input:      input,
+		Cached:     *v.CachedRead,
+		CacheWrite: *v.CachedWrite,
+		Output:     *v.Output,
+	}, ""
+}
+
+func applyAgyAccounting(rec *history.Record, s streamSummary) {
+	if s.AgyUsage == nil {
+		rec.UsageUnavailable = firstNonEmpty(s.AgyUsageUnavailable, agyUsageUnavailableDefault)
+		return
+	}
+	rec.Usage = s.AgyUsage
+	rec.UsageScope = "run"
+	rec.UsageSource = agyUsageSource
+	rec.UsageUnavailable = ""
+	rec.CostUnavailable = ""
+	history.EstimateAgyCost(rec)
 }
