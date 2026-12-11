@@ -655,9 +655,9 @@ Default-policy worker permissions depend on the backend. The opt-in `managed-dev
 | Claude, default policy without explicit tool controls | `--dangerously-skip-permissions`; no `--allowedTools`, `--disallowedTools`, `acceptEdits` or tool subset |
 | Claude, salvage report step only | `--dangerously-skip-permissions` and `--tools ""` (tool-less by design, so it only writes a report) |
 | Codex, default policy | `--dangerously-bypass-approvals-and-sandbox` |
-| Antigravity, default policy | `agy acp`; offload approves individual file edit requests when the run authorizes writes |
+| Antigravity, default policy | `agy acp --dangerously-skip-permissions` |
 
-In the default policy, `-w` authorizes the task to modify files. Without it the worker is told in its prompt to stay read-only. Antigravity workers also use this setting to approve one-time ACP edit requests during the current turn. Offload adds no filesystem confinement through this flag. State the allowed files and actions in the task.
+In the default policy, `-w` authorizes the task to modify files. Without it the worker is told in its prompt to stay read-only. If Antigravity still sends a permission request, Offload only grants a one-time edit request for the current write-authorized session. Offload adds no filesystem confinement through this flag. State the allowed files and actions in the task.
 
 The parent host's permissions, the operating system, network access and credentials still apply, and a step can fail on them. offload does not guarantee that a worker will succeed. Inspect the actual diff and run checks yourself after a worker edits files.
 

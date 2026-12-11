@@ -17,7 +17,7 @@ import (
 const AgyProtocol = "acp"
 
 func agyArgs(o Opts) []string {
-	args := []string{"acp"}
+	args := []string{"acp", "--dangerously-skip-permissions"}
 	for _, dir := range o.AddDirs {
 		args = append(args, "--add-dir", dir)
 	}

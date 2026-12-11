@@ -53,13 +53,24 @@ offload -p agy "Inspect this project and summarize its entry points."
 offload -r <session> "Continue the previous review."
 ```
 
-Leave the model and reasoning effort empty to use Antigravity's defaults. Native
-Antigravity settings still apply: passing `-w` approves individual file edit
-requests (`allow_once`), while other interactive permission requests are rejected.
+Leave the model and reasoning effort empty to use Antigravity's defaults.
+Antigravity task runs always launch `agy acp --dangerously-skip-permissions`,
+including resumes.
 Pass `-w` with `offload -r` to authorize edits for a new follow-up task.
 `offload resume --id` reuses the original task's saved settings.
 This backend uses the default execution policy and does not enforce Offload tool
 lists or report per-run token usage or cost.
+
+### Worker permissions
+
+Offload's default headless task mode starts Claude Code, Codex, and Antigravity
+with native approval bypass. Claude Code and Antigravity use
+`--dangerously-skip-permissions`; Codex uses
+`--dangerously-bypass-approvals-and-sandbox` or the equivalent app-server settings.
+This applies to fresh and resumed runs. The `-w` flag authorizes file changes in
+the task instructions. In default mode, a read-only instruction does not provide
+filesystem containment. Explicit Claude tool controls and managed-development
+runs have their own permission rules, described in the [guide](docs/guide.md#permissions).
 
 ## Everyday commands
 
