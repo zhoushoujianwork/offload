@@ -65,7 +65,7 @@ lists or report per-run token usage or cost.
 
 Offload's default headless task mode starts Claude Code, Codex, and Antigravity
 with native approval bypass. Claude Code and Antigravity use
-`--dangerously-skip-permissions`; Codex uses
+`--dangerously-skip-permissions`. Codex uses
 `--dangerously-bypass-approvals-and-sandbox` or the equivalent app-server settings.
 This applies to fresh and resumed runs. The `-w` flag authorizes file changes in
 the task instructions. In default mode, a read-only instruction does not provide
