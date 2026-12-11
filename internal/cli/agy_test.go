@@ -17,7 +17,8 @@ func TestAgyACPProfileRunAndResume(t *testing.T) {
 	agy := filepath.Join(dir, "agy")
 	const script = `#!/bin/sh
 set -eu
-[ "$1" = acp ] && [ "$2" = --add-dir ] && [ "$3" = "$AGY_TEST_MOUNT" ] || exit 10
+[ "$#" = 4 ] && [ "$1" = acp ] && [ "$2" = --dangerously-skip-permissions ] &&
+  [ "$3" = --add-dir ] && [ "$4" = "$AGY_TEST_MOUNT" ] || exit 10
 read_frame() { IFS= read -r frame; }
 read_frame
 case "$frame" in *'"method":"initialize"'*'"protocolVersion":1'*) ;; *) exit 11 ;; esac
