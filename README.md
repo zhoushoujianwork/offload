@@ -145,6 +145,14 @@ Start a new agent session to load them. Explicit user instructions, including
 turning delegation off, take precedence.
 [Integration options →](docs/guide.md#set-up-codex-and-claude-code)
 
+### Offload running in Codex
+
+Codex summarizes two Offload runs in the conversation on the left. The durations
+(227 s and 528 s) come from Offload. The `min ago` labels in Codex's Subagents
+panel on the right show relative timestamps for the waiter entries.
+
+![Codex conversation with two Offload run durations and the Subagents panel showing relative timestamps](docs/images/codex-offload-run.png)
+
 ## macOS app
 
 Download the Apple silicon or Intel app from [Releases](https://github.com/zhoushoujianwork/offload/releases).
