@@ -27,7 +27,7 @@ type candidateRoute struct {
 func (r *candidateRoute) next(ctx context.Context, cfg *config.Config, caller, prefer string) (string, error) {
 	names := cfg.Candidates(caller)
 	if !r.initialized {
-		if len(names) == 1 && prefer == "" && cfg.Profiles[names[0]].BackendName() != "agy" {
+		if len(names) == 1 && prefer == "" && cfg.Profiles[names[0]].BackendName() != "agy" && cfg.Profiles[names[0]].AccountID() == "" {
 			return names[0], nil
 		}
 		for _, ref := range names {
@@ -49,12 +49,7 @@ func (r *candidateRoute) next(ctx context.Context, cfg *config.Config, caller, p
 			r.prioritizeVerified(cfg)
 		}
 		r.initialized = true
-		for _, name := range r.remaining {
-			if cfg.Profiles[name].BackendName() == "agy" {
-				r.filter(cfg, quota.Refresh(ctx, false))
-				break
-			}
-		}
+		r.filter(cfg, r.refresh(ctx, cfg, nil))
 	}
 	if len(r.remaining) == 0 && r.exhausted {
 		return "", r.quotaError()
@@ -98,14 +93,46 @@ func (r *candidateRoute) prioritizeVerified(cfg *config.Config) {
 	r.remaining = append(preferred, unverified...)
 }
 
-func (r *candidateRoute) filter(cfg *config.Config, data quota.Snapshot) {
+func (r *candidateRoute) refresh(ctx context.Context, cfg *config.Config, snaps map[string]quota.Snapshot) map[string]quota.Snapshot {
+	if snaps == nil {
+		snaps = map[string]quota.Snapshot{}
+	}
+	for _, name := range r.remaining {
+		p := cfg.Profiles[name]
+		if p.BackendName() != "agy" {
+			continue
+		}
+		if _, seen := snaps[p.Account]; seen {
+			continue
+		}
+		if p.Account != "" && !config.AccountUsable("agy", p.Account) {
+			continue
+		}
+		snaps[p.Account] = quota.RefreshFor(ctx, p.Account, false)
+	}
+	return snaps
+}
+
+func (r *candidateRoute) filter(cfg *config.Config, snaps map[string]quota.Snapshot) {
 	now := time.Now()
 	r.remaining = slices.DeleteFunc(r.remaining, func(name string) bool {
 		p := cfg.Profiles[name]
-		if p.BackendName() != "agy" {
+		var q quota.Info
+		if p.CodexAccount != "" && config.ReadAccount("codex", p.CodexAccount).Status == "ready" {
+			info := codexQuota(p.CodexAccount)
+			if info == nil {
+				return false
+			}
+			q = *info
+		} else if p.BackendName() == "agy" {
+			data, ok := snaps[p.Account]
+			if !ok {
+				return false
+			}
+			q = data.For(p.Model, now)
+		} else {
 			return false
 		}
-		q := data.For(p.Model, now)
 		if q.Status != "exhausted" {
 			return false
 		}

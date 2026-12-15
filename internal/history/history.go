@@ -16,6 +16,7 @@ type Record struct {
 	NativeCause      error           `json:"-"`
 	NativeExitCode   *int            `json:"native_exit_code,omitempty"`
 	StructuredOutput json.RawMessage `json:"structured_output,omitempty"`
+	Account          string          `json:"account,omitempty"`
 	CodexAccount     string          `json:"codex_account,omitempty"`
 	CodexHome        string          `json:"codex_home,omitempty"`
 	ProfileAlias     string          `json:"profile_alias,omitempty"`

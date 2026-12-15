@@ -21,6 +21,7 @@ final class ProfilesModel: ObservableObject {
     private let cli: OffloadCLI?
     @Published private(set) var refreshingQuota = false
     private var lastQuotaCheck: Date?
+    private var lastAccountCheck: Date?
     private var lastLoad: Date?
     private var poller: Task<Void, Never>?
     private var batchTask: Task<Void, Never>?
@@ -78,6 +79,7 @@ final class ProfilesModel: ObservableObject {
             while !Task.isCancelled {
                 guard self != nil else { return }
                 await self?.pollRecovery()
+                await self?.syncManagedAccounts()
                 try? await Task.sleep(nanoseconds: UInt64(max(0.05, interval) * 1_000_000_000))
             }
         }
@@ -90,8 +92,32 @@ final class ProfilesModel: ObservableObject {
         await testUnavailable(automatic: true)
     }
 
-    // Same native login for all AGY profiles. The CLI shares its cache with
-    // caller selection, and invalidates it as soon as a window resets.
+    // Login is strictly user initiated. This timer asks the CLI for silent checks only.
+    func syncManagedAccounts() async {
+        guard let cli, !checksBlocked(), !Task.isCancelled, !accountLoginRunning else { return }
+        if let lastAccountCheck, now().timeIntervalSince(lastAccountCheck) < 300 { return }
+        lastAccountCheck = now()
+        do {
+            _ = try await cli.run(["accounts", "sync", "--json"], commandTimeout: 40)
+            if !Task.isCancelled { _ = await reload() }
+        } catch {
+            // Keep the previous snapshot. Never open a browser from the polling task.
+        }
+    }
+
+    func checkCodexQuota(_ account: String) async {
+        guard let cli, !checksBlocked(), !refreshingQuota else { return }
+        refreshingQuota = true
+        defer { refreshingQuota = false }
+        do {
+            try await cli.runAccountAction(.check, backend: "codex", name: account)
+        } catch {
+            actionError = "无法更新 Codex 额度，请在账号管理中查看登录状态。"
+        }
+        if !Task.isCancelled { _ = await reload() }
+    }
+
+    // Each AGY account shares its quota cache with caller selection.
     func refreshQuota(automatic: Bool = false) async {
         guard let cli, !checksBlocked(), !refreshingQuota, !Task.isCancelled else { return }
         let entries = snapshot?.profiles.filter { $0.backend == "agy" && !$0.isDisabled } ?? []
@@ -149,7 +175,7 @@ final class ProfilesModel: ObservableObject {
         }
         guard cli != nil, !busy, !batchRunning, !Task.isCancelled else { return }
         let names = (snapshot?.profiles ?? []).filter { entry in
-            guard entry.isUnavailable, entry.quota?.status != "exhausted" else { return false }
+            guard entry.isUnavailable, entry.unavailableReason != "Account disabled or sign-in required", entry.quota?.status != "exhausted" else { return false }
             guard automatic else { return true }
             let previous = lastAttempt[entry.name] ?? entry.unavailableDate
             guard let previous else { return true }

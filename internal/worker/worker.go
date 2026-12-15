@@ -353,7 +353,7 @@ func Run(ctx context.Context, o Opts) (rec history.Record, err error) {
 	if started.IsZero() {
 		started = time.Now()
 	}
-	rec = history.Record{TS: started.Format("2006-01-02 15:04:05"), CodexAccount: o.Profile.CodexAccount, CodexHome: o.CodexHome, Profile: o.ProfileName, Model: o.Model,
+	rec = history.Record{Account: o.Profile.Account, TS: started.Format("2006-01-02 15:04:05"), CodexAccount: o.Profile.CodexAccount, CodexHome: o.CodexHome, Profile: o.ProfileName, Model: o.Model,
 		EnvironmentDirectory: o.EnvironmentDirectory, ReasoningEffort: o.Profile.ReasoningEffort,
 		RunID: o.RunID, CallerRunID: o.CallerRunID, Caller: history.CallerOrUnspecified(o.Caller), ExecutionPolicy: policyName(o.ExecutionPolicy), Backend: o.Profile.BackendName(), Dir: o.Dir, AddDirs: slices.Clone(o.AddDirs), Task: o.Task, Status: "error", CostIsEstimate: true}
 	if err := o.Profile.CheckEnabled(o.ProfileName); err != nil {
@@ -375,6 +375,22 @@ func Run(ctx context.Context, o Opts) (rec history.Record, err error) {
 		rec.ClaudeHome = os.Getenv("CLAUDE_CONFIG_DIR")
 		if o.Native != nil && o.Native.ProfileDirectory != "" {
 			rec.ClaudeHome = o.Native.ProfileDirectory
+		}
+	}
+	if id := o.Profile.AccountID(); id != "" {
+		if !o.Profile.AccountAvailable() {
+			return rec, errors.New("managed account disabled or sign-in required")
+		}
+		unlock, lockErr := config.LockAccount(rec.Backend, id, false)
+		if lockErr != nil {
+			return rec, lockErr
+		}
+		defer unlock()
+		if !o.Profile.AccountAvailable() {
+			return rec, errors.New("managed account disabled or sign-in required")
+		}
+		if o.Profile.Account != "" && rec.Backend == "claude" {
+			rec.ClaudeHome, _ = config.AccountHome(rec.Backend, id, false)
 		}
 	}
 	if o.Profile.CodexAccount != "" {
@@ -926,6 +942,13 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 			cmd.Stdin = strings.NewReader(o.Task)
 		}
 	}
+	if o.Profile.Account != "" {
+		env, envErr := config.AccountEnv(cmd.Env, o.Profile.BackendName(), o.Profile.Account)
+		if envErr != nil {
+			return attempt{runErr: envErr}
+		}
+		cmd.Env = env
+	}
 	proc.Prepare(cmd)
 	out := newActivityWriter(parser)
 	if o.Native != nil {
@@ -1393,3 +1416,6 @@ func firstNonEmpty(a, b string) string {
 	}
 	return b
 }
+
+// ClaudeExecutable resolves the same CLI for sign-in and execution.
+func ClaudeExecutable() (string, error) { return claudeBin() }

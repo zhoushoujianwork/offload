@@ -6,6 +6,7 @@ struct ProfileEntry: Codable, Equatable, Identifiable {
     var quota: ProfileQuota? = nil
     var lastSuccessAt: String? = nil
     var useFor: String? = nil
+    var account: String? = nil
     var codexAccount: String? = nil
     var name: String
     var backend: String
@@ -155,6 +156,7 @@ struct ProfileSaveRequest: Encodable, Equatable, CustomStringConvertible, Custom
     var name: String
     var create: Bool
     var useFor: String?
+    var account: String?
     var codexAccount: String?
     var backend: String?
     var baseUrl: String?
@@ -167,14 +169,14 @@ struct ProfileSaveRequest: Encodable, Equatable, CustomStringConvertible, Custom
     var disabled: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case name, create, backend, model, endpoint, secret, disabled
+        case name, create, account, backend, model, endpoint, secret, disabled
         case useFor = "use_for"
         case codexAccount = "codex_account"
         case baseUrl = "base_url", reasoningEffort = "reasoning_effort", serviceTier = "service_tier", authMode = "auth_mode"
     }
 
     var isEmptyPatch: Bool {
-        disabled == nil && useFor == nil && codexAccount == nil && backend == nil && baseUrl == nil && model == nil && endpoint == nil && reasoningEffort == nil
+        disabled == nil && useFor == nil && account == nil && codexAccount == nil && backend == nil && baseUrl == nil && model == nil && endpoint == nil && reasoningEffort == nil
             && serviceTier == nil && authMode == nil && secret == nil
     }
 
@@ -245,6 +247,7 @@ struct ProfileDraft: Equatable {
     var endpoint = ""
     var reasoning = ""
     var tier = ""
+    var account = ""
     var codexAccount = ""
     /// A new Claude profile needs a credential, so it starts on API token.
     var credential: Credential = .token
@@ -299,6 +302,7 @@ struct ProfileDraft: Equatable {
         endpoint = e.endpoint
         reasoning = e.reasoningEffort
         tier = e.serviceTier
+        account = e.account ?? ""
         codexAccount = e.codexAccount ?? ""
         credential = e.authMode == "native" ? .native : (e.authMode == "none" ? .token : .keep)
     }
@@ -350,6 +354,8 @@ struct ProfileDraft: Equatable {
         if isNew || backend != (o?.backend.isEmpty == false ? o!.backend : "claude") { r.backend = backend }
 
         if isAgy {
+            let trimmedAccount = account.trimmingCharacters(in: .whitespaces)
+            if trimmedAccount != (o?.account ?? "") { r.account = trimmedAccount }
             if model != (o?.model ?? "") { r.model = model }
             let savedEffort = o?.backend == "agy" ? o?.reasoningEffort ?? "" : ""
             if reasoning != savedEffort { r.reasoningEffort = reasoning }
@@ -357,6 +363,7 @@ struct ProfileDraft: Equatable {
         }
 
         if isCodex {
+            if let o, !(o.account ?? "").isEmpty { r.account = "" }
             if codexAccount != (o?.codexAccount ?? "") { r.codexAccount = codexAccount }
             if model != (o?.model ?? "") || (isNew && !model.isEmpty) { r.model = model }
             if reasoning != (o?.reasoningEffort ?? "") { r.reasoningEffort = reasoning }
@@ -370,6 +377,7 @@ struct ProfileDraft: Equatable {
         if isNew || model != (o?.model ?? "") { r.model = model }
 
         if credential != .native && credential != .none {
+            if let o, !(o.account ?? "").isEmpty { r.account = "" }
             if baseURLHidden && !replaceBaseURL {
                 // Withheld by the CLI: keep the stored value, send nothing.
             } else {
@@ -382,6 +390,8 @@ struct ProfileDraft: Equatable {
 
         switch credential {
         case .native:
+            let trimmedAccount = account.trimmingCharacters(in: .whitespaces)
+            if trimmedAccount != (o?.account ?? "") { r.account = trimmedAccount }
             if isNew || o?.authMode != "native" || o?.backend == "agy" { r.authMode = "native" }
             if let o, !o.endpoint.isEmpty { r.endpoint = "" }
         case .keep:
@@ -405,7 +415,7 @@ struct ProfileDraft: Equatable {
     }
 
     private func onlyPreserve(_ r: ProfileSaveRequest) -> Bool {
-        r.useFor == nil && r.backend == nil && r.baseUrl == nil && r.model == nil && r.endpoint == nil && r.reasoningEffort == nil && r.serviceTier == nil
+        r.useFor == nil && r.account == nil && r.codexAccount == nil && r.backend == nil && r.baseUrl == nil && r.model == nil && r.endpoint == nil && r.reasoningEffort == nil && r.serviceTier == nil
     }
 }
 

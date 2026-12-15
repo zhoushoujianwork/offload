@@ -1,0 +1,283 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhoushoujianwork/offload/internal/config"
+)
+
+func accountFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("OFFLOAD_PROFILE", "")
+	t.Setenv("OFFLOAD_CLAUDE", filepath.Join(dir, "claude"))
+	t.Setenv("OFFLOAD_CODEX", filepath.Join(dir, "codex"))
+	return dir
+}
+func installHarness(t *testing.T, dir, bin, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, bin), []byte("#!/bin/sh\nset -eu\n"+script), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAccountCenterIsolationAndRecovery(t *testing.T) {
+	dir := accountFixture(t)
+	t.Setenv("ANTHROPIC_API_KEY", "not-inherited")
+	t.Setenv("GOOGLE_API_KEY", "not-inherited")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "not-inherited")
+	installHarness(t, dir, "claude", `
+case "$CLAUDE_CONFIG_DIR" in */claude-accounts/work) ;; *) exit 2;; esac
+test "$1" = auth
+if test "$2" = login; then touch "$CLAUDE_CONFIG_DIR/session"; echo mock-secret; exit 0; fi
+if test -e "$CLAUDE_CONFIG_DIR/session";then echo '{"loggedIn":true,"email":"mock-secret"}';else echo '{"loggedIn":false}';exit 1;fi
+`)
+	installHarness(t, dir, "agy", `
+case "$HOME" in */agy-accounts/work|*/agy-accounts/personal) ;; *) exit 2;; esac
+test "$XDG_CONFIG_HOME" = "$HOME/.config"
+test "$1" = login
+if test "$#" = 1; then touch "$HOME/session";else test -e "$HOME/session";fi
+`)
+	run := func(args ...string) {
+		t.Helper()
+		code, out, stderr := runProfileCLI(append([]string{"accounts"}, args...), "")
+		if code != 0 || strings.Contains(out+stderr, "mock-secret") {
+			t.Fatalf("account action %v: %d %s", args, code, stderr)
+		}
+	}
+	run("login", "claude", "work")
+	run("login", "agy", "work")
+	run("login", "agy", "personal")
+	p := config.Profile{Backend: "claude", AuthMode: "native", Account: "work", Model: "opus"}
+	if err := config.SaveProfile(config.Path(), "first", p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.SaveProfile(config.Path(), "second", p, true); err != nil {
+		t.Fatal(err)
+	}
+	run("list", "--json")
+	rows, err := accountRows()
+	if err != nil || len(rows) != 3 || len(rows[2].Profiles) != 2 {
+		t.Fatal(rows, err)
+	}
+	run("disable", "claude", "work")
+	if p.Available() || !config.AccountUsable("agy", "work") {
+		t.Fatal("wrong account disabled")
+	}
+	run("enable", "claude", "work")
+	home, _ := config.AccountHome("claude", "work", false)
+	if err := os.Remove(filepath.Join(home, "session")); err != nil {
+		t.Fatal(err)
+	}
+	if err := accountAction(context.Background(), "check", "claude", "work"); err != errLogin || p.Available() {
+		t.Fatal("lost login not detected", err)
+	}
+	run("login", "claude", "work")
+	if !p.Available() {
+		t.Fatal("login did not restore account")
+	}
+	release, err := config.LockAccount("claude", "work", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := accountAction(context.Background(), "login", "claude", "work"); err == nil {
+		t.Fatal("replacing a busy account")
+	}
+	for _, id := range []string{"../bad", "/tmp", "."} {
+		if _, err := config.AccountHome("agy", id, true); err == nil {
+			t.Fatal(id)
+		}
+	}
+	if err := os.Symlink(dir, filepath.Join(filepath.Dir(home), "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.AccountEnv(nil, "claude", "escape"); err == nil {
+		t.Fatal("symlink followed")
+	}
+	env, err := config.AccountEnv(os.Environ(), "claude", "work")
+	if err != nil || strings.Contains(strings.Join(env, "\n"), "not-inherited") {
+		t.Fatal("ambient credentials retained")
+	}
+}
+
+func TestAccountCenterMigrateCodex(t *testing.T) {
+	dir := accountFixture(t)
+	const auth = `{"tokens":{"access_token":"access","refresh_token":"refresh","account_id":"work"}}`
+	external := filepath.Join(dir, "external")
+	if err := os.WriteFile(external, []byte(auth), 0600); err != nil {
+		t.Fatal(err)
+	}
+	home, err := config.LinkManagedAccount("linked", external)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installHarness(t, dir, "codex", `
+if test "$1" = login; then echo '`+strings.Replace(auth, "work", "other", 1)+`' > "$CODEX_HOME/auth.json";exit 0;fi
+exit 2`)
+	ctx := context.Background()
+	if err := accountAction(ctx, "login", "codex", "linked"); err == nil {
+		t.Fatal("accepted different identity")
+	}
+	if config.ReadAccount("codex", "linked").Status != "linked" {
+		t.Fatal("lost original link")
+	}
+	installHarness(t, dir, "codex", `
+if test "$1" = login;then echo '`+auth+`' > "$CODEX_HOME/auth.json";exit 0;fi
+while read -r line;do
+case "$line" in
+ *'"method":"initialized"'*) continue;;
+ *'"method":"initialize"'*) echo '{"id":1,"result":{}}';;
+ *'"method":"account/read"'*'true'*) echo '{"id":4,"result":{"account":{"type":"chatgpt"}}}';;
+ *'"method":"account/read"'*) echo '{"id":2,"result":{"account":{"type":"chatgpt"}}}';;
+ *'"method":"account/rateLimits/read"'*)
+ if test -e "$CODEX_HOME/retry";then
+ echo '{"id":5,"result":{"rateLimits":{"primary":{"usedPercent":30,"windowDurationMins":300,"resetsAt":4102444800}}}}'
+ else touch "$CODEX_HOME/retry";echo '{"id":3,"error":{"message":"401 unauthorized"}}';fi;;
+esac
+done
+`)
+	if err := accountAction(ctx, "login", "codex", "linked"); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(filepath.Join(home, "auth.json")); err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 {
+		t.Fatal("not private")
+	}
+	if b, _ := os.ReadFile(external); string(b) != auth {
+		t.Fatal("changed external credentials")
+	}
+	q := codexQuota("linked")
+	if q == nil || q.Remaining == nil || *q.Remaining != 0.7 {
+		t.Fatal(q)
+	}
+	if err := os.Remove(external); err != nil {
+		t.Fatal(err)
+	}
+	if !config.AccountUsable("codex", "linked") {
+		t.Fatal("still depends on external auth")
+	}
+}
+
+func TestAccountCenterBindingsAndRouting(t *testing.T) {
+	dir := accountFixture(t)
+	installHarness(t, dir, "agy", `
+if test "$1" = login && test "$2" = --status;then echo checked >> "$HOME/checks";exit 0;fi
+exit 1`)
+	for _, name := range []string{"one", "two"} {
+		if _, err := config.AccountHome("agy", name, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.WriteAccount("agy", name, config.AccountState{Status: "ready"}); err != nil {
+			t.Fatal(err)
+		}
+		code, out, stderr := runProfileCLI([]string{"profile", "save", "--json"}, `{"name":"`+name+`","backend":"agy","model":"same","create":true,"account":"`+name+`"}`)
+		if code != 0 || !strings.Contains(out, `"account":"`+name+`"`) {
+			t.Fatal(code, out, stderr)
+		}
+	}
+	cfg, err := config.Load(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Profiles["one"].Account != "one" || cfg.Profiles["two"].Account != "two" {
+		t.Fatal("lost binding")
+	}
+	if !noteAuthFailure(cfg.Profiles["one"], time.Now()) || cfg.Profiles["one"].Available() || !cfg.Profiles["two"].Available() {
+		t.Fatal("auth failure crossed accounts")
+	}
+	ctx := context.Background()
+	for range 2 {
+		rows, err := accountRows()
+		if err != nil {
+			t.Fatal(err)
+		}
+		syncAccounts(ctx, rows)
+	}
+	for _, name := range []string{"one", "two"} {
+		home, _ := config.AccountHome("agy", name, false)
+		b, _ := os.ReadFile(filepath.Join(home, "checks"))
+		if (name == "one" && len(b) > 0) || (name == "two" && string(b) != "checked\n") {
+			t.Fatal("incorrect sync", name, string(b))
+		}
+	}
+	if err := accountAction(ctx, "check", "agy", "one"); err != nil || !cfg.Profiles["one"].Available() {
+		t.Fatal("check did not restore", err)
+	}
+	if code, _, _ := runProfileCLI([]string{"profile", "save", "--json"}, `{"name":"one","account":""}`); code != 0 {
+		t.Fatal("clear failed")
+	}
+	cfg, err = config.Load(config.Path())
+	if err != nil || cfg.Profiles["one"].Account != "" {
+		t.Fatal("clear lost")
+	}
+	for _, p := range []config.Profile{{Backend: "codex", Account: "one"}, {Backend: "claude", Account: "one", Token: "example"}, {Backend: "agy", Account: "../one"}} {
+		if p.ValidateAuthMode() == nil {
+			t.Fatal("accepted incompatible binding")
+		}
+	}
+}
+
+func TestAccountCenterClaudeResumeAndFallback(t *testing.T) {
+	work, record := setup(t, okReply)
+	writeCallerDefaultsCfg(t, nil)
+	for _, name := range []string{"first", "second"} {
+		_, err := config.AccountHome("claude", name, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := config.WriteAccount("claude", name, config.AccountState{Status: "ready"}); err != nil {
+			t.Fatal(err)
+		}
+		p := config.Profile{Backend: "claude", Model: "sonnet", AuthMode: "native", Account: name}
+		if err := config.SaveProfile(config.Path(), "managed-"+name, p, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := config.SetCandidates(config.Path(), "codex", []string{"managed-first", "managed-second"}); err != nil {
+		t.Fatal(err)
+	}
+	fake := os.Getenv("OFFLOAD_CLAUDE")
+	script := `#!/bin/sh
+echo "$CLAUDE_CONFIG_DIR" >> '` + record + `.homes'
+case "$CLAUDE_CONFIG_DIR" in
+ */claude-accounts/first) echo '{"type":"result","result":"401 Unauthorized","is_error":true,"num_turns":0}';exit 1;;
+ */claude-accounts/second) echo '` + okReply + `';;
+ *) exit 2;;
+esac`
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runCLI("-d", work, "--caller", "codex", "task")
+	if code != 0 {
+		t.Fatalf("%d %s", code, stderr)
+	}
+	if rec := lastRecord(t); rec.Account != "second" || rec.Status != "ok" {
+		t.Fatalf("wrong account %q %s", rec.Account, rec.Status)
+	}
+	if config.ReadAccount("claude", "first").Status != "login_required" {
+		t.Fatal("no auth issue")
+	}
+	cfg, err := config.Load(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Profiles["managed-second"]
+	p.Account = ""
+	if err := config.SaveProfile(config.Path(), "managed-second", p, false); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runCLI("-r", "s-1", "continue"); code == 0 {
+		t.Fatal("resumed on system login")
+	}
+	calls, _ := os.ReadFile(record + ".homes")
+	if strings.Count(string(calls), "\n") != 2 {
+		t.Fatal("unexpected attempts", string(calls))
+	}
+}

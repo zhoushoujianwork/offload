@@ -16,6 +16,7 @@ import (
 type ProfileInfo struct {
 	Disabled                                                             bool
 	Name, Backend, Model, Endpoint, ReasoningEffort, ServiceTier, UseFor string
+	Account                                                              string
 	CodexAccount                                                         string
 	// BaseURL is empty when the stored value carries userinfo, a query or a
 	// fragment; BaseURLRedacted then reports that a value was withheld.
@@ -66,6 +67,7 @@ func ListProfiles(path string) ([]ProfileInfo, error) {
 			info.UnavailableReason, info.UnavailableAt = config.SanitizeReason(p.Unavailable.Reason), p.Unavailable.At
 		}
 		info.Name, info.Backend, info.Model, info.Endpoint = n, p.BackendName(), p.Model, p.Endpoint
+		info.Account = p.Account
 		info.ReasoningEffort, info.ServiceTier, info.CodexAccount = p.ReasoningEffort, p.ServiceTier, p.CodexAccount
 		info.BaseURL, info.BaseURLRedacted, info.AuthMode, info.ToolRestrictions = base, redacted, profileAuthMode(p), p.SupportsToolRestrictions()
 		out = append(out, info)

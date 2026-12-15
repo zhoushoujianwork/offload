@@ -101,5 +101,10 @@ func RemoveManagedAccount(name string) error {
 	if err != nil {
 		return err
 	}
+	release, err := LockAccount("codex", name, true)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return os.RemoveAll(home)
 }

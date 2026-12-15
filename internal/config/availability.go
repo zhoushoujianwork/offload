@@ -17,7 +17,7 @@ type Unavailable struct {
 }
 
 // Available reports whether the profile takes part in default and pool selection.
-func (p Profile) Available() bool { return !p.Disabled && p.Unavailable == nil }
+func (p Profile) Available() bool { return !p.Disabled && p.Unavailable == nil && p.AccountAvailable() }
 
 // EffectiveDefault is the default profile name, except that an unavailable default is replaced
 // by the first available profile in name order. With no available profile the saved default is

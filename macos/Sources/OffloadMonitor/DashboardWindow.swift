@@ -9,6 +9,7 @@ final class AppState {
     let model = MonitorModel()
     let updates = UpdateManager()
     let profiles: ProfilesModel
+    let accounts: AccountsModel
     let skills: AgentSkillsModel
     let offloadSwitch: OffloadSwitchModel
     let history: HistoryModel
@@ -23,11 +24,13 @@ final class AppState {
     private init() {
         let cli = StatsClient.locateCLI().map { OffloadCLI(executable: $0) }
         profiles = ProfilesModel(cli: cli)
+        accounts = AccountsModel(cli: cli)
         skills = AgentSkillsModel(cli: cli)
         offloadSwitch = OffloadSwitchModel(cli: cli)
         history = HistoryModel(cli: cli)
         motion = MotionController(monitor: model)
         chats = ChatStore(env: ChatEnv(cli: cli, profiles: profiles, monitor: model, history: history, offloadSwitch: offloadSwitch))
+        accounts.onDidChangeAccounts = { [weak profiles] in profiles?.refresh() }
         // Profile checks are real model calls: none start while Offload is off, and a running batch stops at once.
         profiles.checksBlocked = { [offloadSwitch] in offloadSwitch.isOff }
         offloadSwitch.onDisabled = { [weak profiles] in profiles?.cancelTests() }
@@ -37,7 +40,7 @@ final class AppState {
             return self.restartBlockReason
         }, refreshCLI: { [weak self] in
             guard let self else { return }
-            self.model.refreshNow(); self.profiles.refresh(); self.skills.refresh(); self.offloadSwitch.refresh()
+            self.model.refreshNow(); self.profiles.refresh(); self.accounts.refresh(); self.skills.refresh(); self.offloadSwitch.refresh()
             Task { await self.history.reload() }
         }, requestTermination: { NSApp.terminate(nil) })
     }
@@ -47,7 +50,7 @@ final class AppState {
                              drafts: chats.all.contains { !$0.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
                              unsavedReplies: chats.all.contains { $0.hasUnpersistedResponse },
                              profileEdits: profiles.hasUnsavedEdits,
-                             settingsBusy: profiles.busy || skills.busy || settingsWindow?.isVisible == true || NSApp.modalWindow != nil)
+                             settingsBusy: profiles.busy || accounts.busy || skills.busy || settingsWindow?.isVisible == true || NSApp.modalWindow != nil)
     }
 
     /// Shows the dashboard window, creating it on first use. Closing it leaves the menu bar app running.
@@ -105,7 +108,7 @@ extension AppState {
     /// The Settings window is created once, so edits in progress survive closing and reopening it.
     func showSettings(tab: SettingsTab? = nil) {
         if settingsWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView(profiles: profiles, skills: skills, updates: updates, motion: motion, offloadSwitch: offloadSwitch, monitor: model, tab: tab ?? .offload, navigator: settingsNavigator))
+            let hosting = NSHostingController(rootView: SettingsView(profiles: profiles, skills: skills, updates: updates, motion: motion, accounts: accounts, offloadSwitch: offloadSwitch, monitor: model, tab: tab ?? .offload, navigator: settingsNavigator))
             let w = NSWindow(contentViewController: hosting)
             w.title = "Offload Monitor Settings"
             w.styleMask = [.titled, .closable]
@@ -115,6 +118,7 @@ extension AppState {
             settingsWindow = w
         } else {
             profiles.refreshIfStale()
+            accounts.refreshIfStale()
         }
         offloadSwitch.refresh()
         if let tab {

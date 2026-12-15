@@ -37,6 +37,8 @@ const usage = `offload — hand a task to Claude Code or Codex; print only its f
 
 usage:
   offload [flags] "task"        run a task (task may also come on stdin; -m, -effort, -fast override the profile for this run)
+  offload accounts list|sync --json   list accounts or refresh native sign-in status
+  offload accounts login|check|enable|disable <codex|claude|agy> <name>
   offload accounts [--json]    list managed Codex accounts
   offload accounts add <name>  add a managed account using device sign-in
   offload accounts import <name>
@@ -434,6 +436,9 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 			if parent != nil {
 				previous = *parent
 			}
+			if previous.Account != prof.Account && (previous.Account != "" || prof.Account != "") {
+				return failRun(errors.New("resume requires the original managed account; restore the profile binding"))
+			}
 			if previous.Backend == "codex" {
 				prof.CodexAccount = previous.CodexAccount
 				pinnedCodexHome = previous.CodexHome
@@ -591,9 +596,15 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		rec = runExecution(ctx, o)
 	}
 	rec.ProfileAlias, rec.Transcript = profileAlias, transcriptState
-	if rec.Status != "ok" {
+	authLost := false
+	if rec.Status != "ok" && o.Profile.AccountID() != "" {
+		if _, category := config.ClassifyFailure(rec.ErrorKind, rec.Error+"\n"+rec.Result); category == "authentication failed" {
+			authLost = noteAuthFailure(o.Profile, started)
+		}
+	}
+	if rec.Status != "ok" && !authLost {
 		recordRunFailure(config.Path(), rec.Profile, rec.ErrorKind, rec.Error+"\n"+rec.Result)
-	} else {
+	} else if rec.Status == "ok" {
 		recordRunSuccess(config.Path(), o, time.Now())
 	}
 	if th != nil {
@@ -619,22 +630,30 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 			refreshCtx, stop = context.WithDeadline(ctx, started.Add(*timeout))
 			defer stop()
 		}
-		data := quota.Refresh(refreshCtx, true)
-		route.filter(cfg, data)
-		if len(route.remaining) == 0 {
-			q := data.For(rec.Model, time.Now())
-			if q.RetryAt != nil && (route.earliest == nil || q.RetryAt.Before(*route.earliest)) {
-				route.earliest = q.RetryAt
-			}
-			if route.earliest != nil {
-				rec.Error += "; earliest known reset " + route.earliest.Local().Format(time.RFC3339)
-			}
+		data := quota.RefreshFor(refreshCtx, prof.Account, true)
+		snaps := route.refresh(refreshCtx, cfg, map[string]quota.Snapshot{prof.Account: data})
+		route.filter(cfg, snaps)
+		if q := data.For(rec.Model, time.Now()); q.RetryAt != nil && (route.earliest == nil || q.RetryAt.Before(*route.earliest)) {
+			route.earliest = q.RetryAt
+		}
+		if len(route.remaining) == 0 && route.earliest != nil {
+			rec.Error += "; earliest known reset " + route.earliest.Local().Format(time.RFC3339)
 		}
 	}
-	if rec.ErrorKind == "quota_exhausted" && rec.Turns == 0 && rec.Cleanup == "" &&
+	if (rec.ErrorKind == "quota_exhausted" || authLost) && rec.Turns == 0 && rec.Cleanup == "" &&
 		ctx.Err() == nil && len(route.remaining) > 0 && (route.deadline.IsZero() || time.Now().Before(route.deadline)) {
 		route.task, route.retry = task, true
-		fmt.Fprintf(stderr, "[offload] quota exhausted on %s; trying caller candidate %s\n", name, route.remaining[0])
+		reason := "quota exhausted"
+		if authLost {
+			reason = "account sign-in required"
+			route.remaining = slices.DeleteFunc(route.remaining, func(n string) bool { return !cfg.Profiles[n].AccountAvailable() })
+			if len(route.remaining) == 0 {
+				route.retry = false
+			}
+		}
+		if route.retry {
+			fmt.Fprintf(stderr, "[offload] %s on %s; trying caller candidate %s\n", reason, name, route.remaining[0])
+		}
 	}
 	rec.ResumeSettings = savedResumeSettings(o)
 	if parent != nil {

@@ -42,7 +42,7 @@ var probeProfile = func(ctx context.Context, path, name string) probeOutcome {
 	// A diagnostic probe deliberately ignores Disabled in memory. The saved switch is untouched.
 	cfg := execution.Config{ProfileName: canonical, Profile: execution.Profile{
 		Backend: p.Backend, BaseURL: p.BaseURL, Model: p.Model, ReasoningEffort: p.ReasoningEffort,
-		ServiceTier: p.ServiceTier, CodexAccount: p.CodexAccount, IdleTimeout: p.IdleTimeout,
+		ServiceTier: p.ServiceTier, Account: p.Account, CodexAccount: p.CodexAccount, IdleTimeout: p.IdleTimeout,
 		Endpoint: p.Endpoint, AuthMode: p.AuthMode, TokenCmd: p.TokenCmd, Token: p.Token}, Limits: execution.Limits{
 		MaxWorkers: saved.Limits.MaxWorkers, GoMaxProcs: saved.Limits.GoMaxProcs, GoParallelism: saved.Limits.GoParallelism}}
 	client, err := execution.New(cfg)
@@ -119,6 +119,10 @@ func retestProfile(ctx context.Context, path, name string) (probeOutcome, error)
 	if err != nil {
 		return probeOutcome{}, errors.New("unknown profile")
 	}
+	if !p.AccountAvailable() {
+		return probeOutcome{}, config.ErrAccount
+	}
+	probeStarted := time.Now()
 	beforeFP := profileFingerprint(canonical, p)
 	out := probeProfile(ctx, path, canonical)
 	// A refusal by the worker is not a probe result: keep the stored availability and reason as they are.
@@ -134,6 +138,9 @@ func retestProfile(ctx context.Context, path, name string) (probeOutcome, error)
 		return out, recordRetestSuccess(path, canonical, p, beforeFP, time.Now())
 	}
 	permanent, category := config.ClassifyFailure(out.ErrorKind, out.Message)
+	if category == "authentication failed" && noteAuthFailure(p, probeStarted) {
+		return out, nil
+	}
 	if permanent || p.Unavailable != nil {
 		if category == "" {
 			category = "test failed"

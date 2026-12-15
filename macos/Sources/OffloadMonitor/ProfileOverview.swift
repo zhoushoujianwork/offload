@@ -63,7 +63,7 @@ extension ProfileEntry {
     var health: ProfileHealth {
         if isDisabled { return .disabled }
         if isUnavailable { return .unavailable }
-        if backend == "agy" {
+        if backend == "agy" || (backend == "codex" && quota != nil) {
             switch quota?.status {
             case "exhausted": return .exhausted
             case "available": return .available
@@ -87,7 +87,7 @@ extension ProfileEntry {
         case .unknown: return "尚无额度数据"
         case .stale: return "待刷新"
         case .available:
-            if backend == "agy" { return ProfileQuota.percent(quota?.remainingFraction) + " 剩余" }
+            if backend == "agy" || (backend == "codex" && quota != nil) { return ProfileQuota.percent(quota?.remainingFraction) + " 剩余" }
             if let lastSuccessAt { return statusTime(lastSuccessAt) + " 成功" }
             return backend == "codex" ? "Codex" : "Claude 原生登录"
         case .checking: return ""
@@ -186,7 +186,7 @@ struct ProfileOverview: View {
                 Text(state.rawValue).foregroundStyle(state.tint)
             }.frame(width: 78, alignment: .leading)
             Spacer(minLength: 0)
-            if entry.backend == "agy", state == .available, let fraction = entry.quota?.remainingFraction {
+            if state == .available, let fraction = entry.quota?.remainingFraction {
                 ProgressView(value: min(1, max(0, fraction))).frame(width: 54).tint(.green)
             }
             Text(entry.statusNote).font(.caption).foregroundStyle(.secondary)
@@ -204,7 +204,7 @@ struct ProfileOverview: View {
                 Spacer()
                 Button("编辑配置") { edit(entry.name) }.disabled(profiles.busy)
                 if !entry.isDisabled {
-                    if entry.backend == "agy" {
+                    if entry.backend == "agy" || (entry.backend == "codex" && entry.quota != nil) {
                         QuotaButton(entry: entry, profiles: profiles)
                     } else {
                         Button(entry.isUnavailable ? "重新检测" : "检测可用性") {
@@ -227,7 +227,7 @@ struct ProfileOverview: View {
     }
 
     private func footnote(_ entry: ProfileEntry) -> String {
-        if entry.backend == "agy" { return entry.quota?.group ?? "点击额度标签查看详情或刷新" }
+        if entry.backend == "agy" || (entry.backend == "codex" && entry.quota != nil) { return entry.quota?.group ?? "点击额度标签查看详情或刷新" }
         let hint = "手动检测会发起一次最小模型请求，可能产生费用。"
         if let next = profiles.nextRecovery(for: entry) {
             return (next > Date() ? "预计 " + statusTime(next) + " 复检" : "等待自动复检") + " · " + hint

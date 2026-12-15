@@ -28,6 +28,7 @@ type profileEntry struct {
 	Quota           *quota.Info `json:"quota,omitempty"`
 	Disabled        bool        `json:"disabled"`
 	UseFor          string      `json:"use_for"`
+	Account         string      `json:"account,omitempty"`
 	CodexAccount    string      `json:"codex_account"`
 	Name            string      `json:"name"`
 	Backend         string      `json:"backend"`
@@ -128,10 +129,13 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 	for _, n := range names {
 		p := cfg.Profiles[n]
 		base, redacted := safeBaseURL(p.BaseURL)
-		entry := profileEntry{CodexAccount: p.CodexAccount, Name: n, Backend: p.BackendName(), BaseURL: base,
+		entry := profileEntry{Account: p.Account, CodexAccount: p.CodexAccount, Name: n, Backend: p.BackendName(), BaseURL: base,
 			BaseURLRedacted: redacted, Model: p.Model, Endpoint: p.Endpoint, UseFor: p.UseFor,
 			ReasoningEffort: p.ReasoningEffort, ServiceTier: p.ServiceTier, AuthMode: authMode(p),
 			ToolRestrictions: p.SupportsToolRestrictions()}.withAvailability(p)
+		if p.CodexAccount != "" && entry.Available && config.ReadAccount("codex", p.CodexAccount).Status == "ready" {
+			entry.Quota = codexQuota(p.CodexAccount)
+		}
 		if isThirdPartyClaudeGateway(p) {
 			entry.LastSuccessAt = readGatewaySuccess(path, n, p)
 		}
@@ -156,20 +160,45 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 }
 
 func (s *profileSnapshot) attachQuota(data quota.Snapshot) {
+	s.attachQuotaByAccount(map[string]quota.Snapshot{"": data})
+}
+
+func (s *profileSnapshot) attachQuotaByAccount(snaps map[string]quota.Snapshot) {
+	now := time.Now()
 	for i, p := range s.Profiles {
-		if p.Backend == "agy" {
-			q := data.For(p.Model, time.Now())
-			s.Profiles[i].Quota = &q
+		if p.Backend != "agy" {
+			continue
 		}
+		data, ok := snaps[p.Account]
+		if !ok {
+			if p.Account != "" && !config.AccountUsable("agy", p.Account) {
+				data = quota.Snapshot{}
+			} else {
+				data = quota.CachedFor(p.Account)
+			}
+			snaps[p.Account] = data
+		}
+		q := data.For(p.Model, now)
+		s.Profiles[i].Quota = &q
 	}
 }
 
 func (s *profileSnapshot) refreshQuota(force bool) {
+	snaps := map[string]quota.Snapshot{}
 	for _, p := range s.Profiles {
-		if p.Backend == "agy" && !p.Disabled {
-			s.attachQuota(quota.Refresh(context.Background(), force))
-			return
+		if p.Backend != "agy" || p.Disabled {
+			continue
 		}
+		if p.Account != "" && !config.AccountUsable("agy", p.Account) {
+			continue
+		}
+		if _, seen := snaps[p.Account]; seen {
+			continue
+		}
+		snaps[p.Account] = quota.RefreshFor(context.Background(), p.Account, force)
+	}
+	if len(snaps) > 0 {
+		s.attachQuotaByAccount(snaps)
 	}
 }
 
@@ -214,6 +243,7 @@ func cmdProfilesArgs(args []string, stdout, stderr io.Writer) int {
 type profileSaveRequest struct {
 	Disabled        *bool   `json:"disabled"`
 	UseFor          *string `json:"use_for"`
+	Account         *string `json:"account,omitempty"`
 	CodexAccount    *string `json:"codex_account"`
 	Name            string  `json:"name"`
 	Create          bool    `json:"create"`
@@ -290,7 +320,7 @@ func safeSaveError(err error) error {
 
 // disabledOnly is an administrative patch and does not require usable credentials.
 func (r profileSaveRequest) disabledOnly() bool {
-	return !r.Create && r.Disabled != nil && r.UseFor == nil && r.CodexAccount == nil &&
+	return !r.Create && r.Disabled != nil && r.UseFor == nil && r.Account == nil && r.CodexAccount == nil &&
 		r.Backend == nil && r.BaseURL == nil && r.Model == nil && r.Endpoint == nil &&
 		r.ReasoningEffort == nil && r.ServiceTier == nil && r.AuthMode == nil && r.Secret == nil
 }
@@ -304,6 +334,9 @@ func applyProfileRequest(p config.Profile, req profileSaveRequest) (config.Profi
 		p.Backend = "claude"
 	}
 	if req.Backend != nil {
+		if *req.Backend != p.BackendName() {
+			p.Account = ""
+		}
 		if p.BackendName() != "agy" && *req.Backend == "agy" {
 			p.BaseURL, p.Endpoint, p.AuthMode, p.Token, p.TokenCmd = "", "", "", "", ""
 			p.ServiceTier, p.ReasoningEffort = "", ""
@@ -333,6 +366,9 @@ func applyProfileRequest(p config.Profile, req profileSaveRequest) (config.Profi
 	} else if req.Create && p.BackendName() == "codex" {
 		// Default only new requests; explicit Off/inheritance and saved profiles stay intact.
 		p.ServiceTier = "priority"
+	}
+	if req.Account != nil {
+		p.Account = *req.Account
 	}
 	if req.CodexAccount != nil {
 		p.CodexAccount = *req.CodexAccount
@@ -379,6 +415,9 @@ func applyProfileRequest(p config.Profile, req profileSaveRequest) (config.Profi
 	case "token", "token_cmd":
 		if secret == "" {
 			return p, errors.New("secret is required for token or token_cmd")
+		}
+		if req.Account == nil {
+			p.Account = ""
 		}
 		p.AuthMode = "" // a credential selects the gateway path
 		p.Token, p.TokenCmd = "", ""
@@ -446,9 +485,13 @@ func cmdProfile(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func (e profileEntry) withAvailability(p config.Profile) profileEntry {
 	e.Available = p.Available()
+
 	e.Disabled = p.Disabled
 	if p.Unavailable != nil {
 		e.UnavailableReason, e.UnavailableAt = config.SanitizeReason(p.Unavailable.Reason), p.Unavailable.At
+	}
+	if !p.AccountAvailable() {
+		e.UnavailableReason = "Account disabled or sign-in required"
 	}
 	return e
 }
