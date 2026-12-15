@@ -25,6 +25,16 @@ private enum CallerFixtures {
 }
 
 final class CallerDefaultDecodeTests: XCTestCase {
+    func testOrderedCandidates() throws {
+        let raw = CallerFixtures.json([], callers: #"{"codex":"one"}"#)
+            .replacingOccurrences(of: #""caller_defaults":"#, with: #""caller_fallbacks":{"codex":["two","three"]},"caller_defaults":"#)
+        let snapshot = try ProfilesSnapshot.decode(Data(raw.utf8))
+        XCTAssertEqual(snapshot.callerFallbacks["codex"], ["two", "three"])
+        XCTAssertEqual(OffloadCLI.callerDefaultArguments(.codex, profile: "one", fallbacks: ["two", "three"]),
+                       ["default", "--caller", "codex", "--pool", "one", "two", "three"])
+        XCTAssertNil(OffloadCLI.callerDefaultArguments(.codex, profile: "one", fallbacks: ["one"]))
+    }
+
     func testMissingCallerDefaultsDecodesAsEmpty() throws {
         let s = try CallerFixtures.snapshot([Fixtures.profile(name: "work")], callers: nil)
         XCTAssertEqual(s.callerDefaults, [:])

@@ -126,6 +126,9 @@ An external main agent can have its own default profile, so Claude Code and Code
 
 ```sh
 offload default --caller claude claude-sonnet   # saved as caller_defaults.claude
+offload default --caller codex --pool first second third  # existing profile names
+offload default --caller codex --json                     # ordered, redacted candidates
+offload --caller codex --prefer second "Review the diff"
 offload default --caller codex codex
 offload default --caller claude                 # print it (the global default if none is set)
 offload default --caller claude --clear         # remove the mapping; the caller follows the global default again
@@ -137,7 +140,7 @@ In the macOS App, **Settings > Profiles** has a **Caller defaults** section with
 
 New runs choose the profile in this order: `-p`; the profile a resumed session or named thread is bound to; `OFFLOAD_PROFILE`; the default mapped to an **explicitly supplied** `--caller`; the global default. A run without `--caller`, or with a caller that has no mapping, uses the global default; `unspecified` never matches. A mapped profile that is missing or disabled fails the run instead of falling back; one that is only marked unavailable is still selected, like `-p`. Resuming (`-r`, `-thread`, `offload resume`) keeps the session's original profile after any default changes. A profile that a caller default names cannot be disabled or deleted until that caller points elsewhere.
 
-`--caller` is a routing convenience, not authentication or access control: any process can pass any caller ID. `offload profiles --json` adds a `caller_defaults` object (empty when none); `configured_default`, `active` and `active_source` stay global.
+`--caller` is a routing convenience, not authentication or access control: any process can pass any caller ID. `offload profiles --json` adds a `caller_defaults` object (empty when none); `configured_default`, `active` and `active_source` stay global. Ordered alternatives are stored separately in `caller_fallbacks`. See [multiple defaults](../README.md#multiple-defaults-for-one-caller) for retry limits and pinning rules.
 
 ```bash
 offload profiles

@@ -31,6 +31,16 @@ func NormalizeCallerDefaultKey(caller string) (string, error) {
 // ValidateCallerDefaults checks the shape of caller_defaults. It does not require the named
 // profiles to exist, so a hand-deleted profile fails only the runs that need it.
 func (c *Config) ValidateCallerDefaults() error {
+	for caller, refs := range c.CallerFallbacks {
+		if c.CallerDefaults[caller] == "" {
+			return fmt.Errorf("caller_fallbacks[%q] requires a caller default", caller)
+		}
+		for _, ref := range refs {
+			if strings.TrimSpace(ref) == "" {
+				return errors.New("empty fallback profile")
+			}
+		}
+	}
 	for _, caller := range sortedKeys(c.CallerDefaults) {
 		n, err := NormalizeCallerDefaultKey(caller)
 		if err != nil || n != caller {
@@ -61,7 +71,7 @@ func (c *Config) DefaultFor(caller string) (name string, mapped bool) {
 func (c *Config) CallersUsing(profile string) []string {
 	var callers []string
 	for _, caller := range sortedKeys(c.CallerDefaults) {
-		if namesProfile(c.CallerDefaults[caller], profile, c.Profiles[profile].Aliases) {
+		if slices.ContainsFunc(c.Candidates(caller), func(ref string) bool { return namesProfile(ref, profile, c.Profiles[profile].Aliases) }) {
 			callers = append(callers, caller)
 		}
 	}
@@ -76,23 +86,40 @@ func namesProfile(ref, canonical string, aliases []string) bool {
 // canonical name is stored. The profile must exist and be enabled. Other fields, including unknown
 // JSON, are preserved.
 func SetCallerDefault(path, caller, name string) error {
+	return SetCandidates(path, caller, []string{name})
+}
+
+func (c *Config) Candidates(caller string) []string {
+	first, _ := c.DefaultFor(caller)
+	return append([]string{first}, c.CallerFallbacks[caller]...)
+}
+
+// SetCandidates saves primary and quota alternatives together, preserving legacy readers.
+func SetCandidates(path, caller string, names []string) error {
 	key, err := NormalizeCallerDefaultKey(caller)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(name) == "" {
-		return errors.New("default profile name must not be empty")
+	if len(names) == 0 {
+		return errors.New("missing default profile")
 	}
 	c, err := Load(path)
 	if err != nil {
 		return err
 	}
-	resolved, profile, err := c.Resolve(name)
-	if err != nil {
-		return err
-	}
-	if err := profile.CheckEnabled(resolved); err != nil {
-		return err
+	var ordered []string
+	for _, name := range names {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("default profile name must not be empty")
+		}
+		n, _, err := c.ResolveForRun(name)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(ordered, n) {
+			return fmt.Errorf("duplicate default profile %q", n)
+		}
+		ordered = append(ordered, n)
 	}
 	fields, err := modeSettings(path)
 	if err != nil {
@@ -104,7 +131,10 @@ func SetCallerDefault(path, caller, name string) error {
 			return errors.New("caller_defaults must be a JSON object of profile names")
 		}
 	}
-	defaults[key] = resolved
+	defaults[key] = ordered[0]
+	if err := setFallbacks(fields, key, ordered[1:]); err != nil {
+		return err
+	}
 	if fields["caller_defaults"], err = json.Marshal(defaults); err != nil {
 		return err
 	}
@@ -137,6 +167,9 @@ func ClearCallerDefault(path, caller string) error {
 		return nil
 	}
 	delete(defaults, key)
+	if err := setFallbacks(fields, key, nil); err != nil {
+		return err
+	}
 	if len(defaults) == 0 {
 		delete(fields, "caller_defaults")
 	} else if fields["caller_defaults"], err = json.Marshal(defaults); err != nil {
@@ -162,9 +195,17 @@ func callerDefaultsUse(fields map[string]json.RawMessage, profile string) (bool,
 	if raw, ok := fields["profiles"]; ok {
 		_ = json.Unmarshal(raw, &profiles) // a malformed profiles object is reported by the caller
 	}
-	for _, ref := range defaults {
-		if namesProfile(ref, profile, profiles[profile].Aliases) {
-			return true, nil
+	var fallback map[string][]string
+	if raw := fields["caller_fallbacks"]; raw != nil {
+		if err := json.Unmarshal(raw, &fallback); err != nil {
+			return false, err
+		}
+	}
+	for key, primary := range defaults {
+		for _, ref := range append([]string{primary}, fallback[key]...) {
+			if namesProfile(ref, profile, profiles[profile].Aliases) {
+				return true, nil
+			}
 		}
 	}
 	return false, nil
@@ -177,4 +218,25 @@ func sortedKeys(m map[string]string) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func setFallbacks(fields map[string]json.RawMessage, key string, refs []string) error {
+	m := map[string][]string{}
+	if raw := fields["caller_fallbacks"]; raw != nil {
+		if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+			return errors.New("invalid caller_fallbacks")
+		}
+	}
+	if len(refs) == 0 {
+		delete(m, key)
+	} else {
+		m[key] = refs
+	}
+	if len(m) == 0 {
+		delete(fields, "caller_fallbacks")
+		return nil
+	}
+	raw, err := json.Marshal(m)
+	fields["caller_fallbacks"] = raw
+	return err
 }

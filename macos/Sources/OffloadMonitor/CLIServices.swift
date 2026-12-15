@@ -92,15 +92,19 @@ struct OffloadCLI {
     }
 
     /// Arguments for `offload default --caller <id> <profile>` (set) or `... --clear` (follow the global default).
-    static func callerDefaultArguments(_ caller: CallerDefaultCaller, profile: String?) -> [String]? {
+    static func callerDefaultArguments(_ caller: CallerDefaultCaller, profile: String?, fallbacks: [String] = []) -> [String]? {
         guard let profile else { return ["default", "--caller", caller.rawValue, "--clear"] }
         guard validArgumentName(profile) else { return nil }
+        if !fallbacks.isEmpty {
+            guard fallbacks.allSatisfy(validArgumentName), Set(fallbacks + [profile]).count == fallbacks.count + 1 else { return nil }
+            return ["default", "--caller", caller.rawValue, "--pool", profile] + fallbacks
+        }
         return ["default", "--caller", caller.rawValue, profile]
     }
 
     /// Sets (or, with a nil profile, clears) the default profile of one caller. The global default is untouched.
-    func setCallerDefault(_ caller: CallerDefaultCaller, profile: String?) async throws {
-        guard let args = Self.callerDefaultArguments(caller, profile: profile) else {
+    func setCallerDefault(_ caller: CallerDefaultCaller, profile: String?, fallbacks: [String] = []) async throws {
+        guard let args = Self.callerDefaultArguments(caller, profile: profile, fallbacks: fallbacks) else {
             throw CLIError.invalidArgument("That profile name cannot be selected from here.")
         }
         _ = try await run(args)

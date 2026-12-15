@@ -95,6 +95,32 @@ default. `OFFLOAD_PROFILE` overrides that default. `offload default --caller <id
 The macOS App sets the Codex and Claude callers in Settings > Profiles > Caller defaults.
 Resumes retain their recorded profile and account. Costs are estimates when available, not billing records.
 
+### Multiple defaults for one caller
+
+Create profiles using model IDs from `offload profile models <profile> --json`.
+Choose one profile per subscription pool. Offload never infers quota groups from model names.
+For example, with profiles named `work`, `review` and `backup`:
+
+```sh
+offload default --caller codex --pool work review backup
+offload default --caller codex --json
+offload --caller codex --prefer review "Review the current changes"
+```
+
+In Settings → Profiles → Caller defaults, choose the primary and use **Pool** to
+add or remove alternatives. Setting a single profile from the CLI replaces the pool.
+The agent reads the ordered candidates and selects an available profile for the task.
+Without a preference the primary goes first. On an explicit quota error before any
+tool call, Offload tries each remaining available candidate once in configured order
+within the original timeout. Each attempt gets its own history entry. Only the final
+result goes to stdout. Exhaustion returns a nonzero exit and `quota_exhausted`.
+A terminal AGY quota warning counts even when ACP ends normally. There is no live
+balance estimate. A new invocation can try a replenished pool again.
+
+Explicit `-p`, `-m`, `OFFLOAD_PROFILE`, resumes, named threads and exclusive events
+files pin a single attempt. After tool use, inspect partial work before continuing.
+Other failures, including generic rate limits, do not trigger a switch.
+
 **Execution scope:** default-policy Codex workers bypass approvals and sandboxing.
 `-w` communicates write intent; it does not enforce a filesystem boundary. Give
 workers a clear task and authorization scope. See [permissions](docs/guide.md#permissions).

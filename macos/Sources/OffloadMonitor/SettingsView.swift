@@ -248,11 +248,13 @@ struct ProfilesSettingsView: View {
             Text("Caller defaults").font(.system(size: 11, weight: .semibold))
             HStack(spacing: 12) {
                 ForEach(CallerDefaultCaller.allCases) { caller in
+                    let primary = s.callerDefault(for: caller)
+                    let extras = s.callerFallbacks[caller.rawValue] ?? []
                     HStack(spacing: 6) {
                         Text(caller.label).foregroundStyle(.secondary)
                         Picker("\(caller.label) default profile", selection: Binding(
                             get: { s.callerDefault(for: caller) },
-                            set: { setCallerDefault(caller, to: $0, current: s.callerDefault(for: caller)) })) {
+                            set: { setCallerDefault(caller, to: $0, previous: primary, extras: extras) })) {
                             ForEach(s.callerDefaultOptions(for: caller)) { option in
                                 Text(option.title).lineLimit(1).truncationMode(.middle).tag(option.value)
                             }
@@ -262,6 +264,25 @@ struct ProfilesSettingsView: View {
                         .disabled(profiles.busy)
                         .help("Profile for new runs that pass --caller \(caller.rawValue)")
                         .accessibilityLabel("\(caller.label) default profile")
+                        Menu {
+                            Text("On quota exhaustion, try in order")
+                            ForEach(extras.indices, id: \.self) { index in
+                                Button("Remove \(index + 1). \(extras[index])") {
+                                    setCallerDefault(caller, to: primary, previous: primary, extras: extras.filter { $0 != extras[index] })
+                                }
+                            }
+                            Divider()
+                            ForEach(s.profiles.filter { !$0.isDisabled && $0.name != primary && !extras.contains($0.name) }, id: \.name) { entry in
+                                Button("Add \(entry.name)") {
+                                    setCallerDefault(caller, to: primary, previous: primary, extras: extras + [entry.name])
+                                }
+                            }
+                        } label: {
+                            Text("Pool \(primary.isEmpty ? 0 : extras.count + 1)")
+                        }
+                        .fixedSize()
+                        .disabled(primary.isEmpty || profiles.busy)
+                        .help(primary.isEmpty ? "Choose a primary profile first" : ([primary] + extras).joined(separator: " → "))
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -271,14 +292,15 @@ struct ProfilesSettingsView: View {
         }
     }
 
-    private func setCallerDefault(_ caller: CallerDefaultCaller, to value: String, current: String) {
-        guard value != current, !profiles.busy else { return }
+    private func setCallerDefault(_ caller: CallerDefaultCaller, to value: String, previous: String, extras: [String]) {
+        guard !profiles.busy else { return }
+        let fallbacks = value.isEmpty ? [] : extras.map { $0 == value ? previous : $0 }
         formError = nil
         notice = nil
         let profile = value.isEmpty ? nil : value
         Task {
-            if await profiles.setCallerDefault(caller, profile: profile) {
-                notice = CallerDefaultPresentation.notice(caller, profile: profile)
+            if await profiles.setCallerDefault(caller, profile: profile, fallbacks: fallbacks) {
+                notice = fallbacks.isEmpty ? CallerDefaultPresentation.notice(caller, profile: profile) : caller.label + " · " + ([value] + fallbacks).joined(separator: " → ")
             }
         }
     }
