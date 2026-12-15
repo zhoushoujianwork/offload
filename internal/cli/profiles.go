@@ -45,6 +45,9 @@ type profileEntry struct {
 	Available         bool   `json:"available"`
 	UnavailableReason string `json:"unavailable_reason"`
 	UnavailableAt     string `json:"unavailable_at"`
+	// LastSuccessAt is an RFC3339 timestamp of the last confirmed successful run or retest for an
+	// unchanged third-party Claude gateway profile; omitted otherwise.
+	LastSuccessAt string `json:"last_success_at,omitempty"`
 }
 
 // profileSnapshot is the `offload profiles --json` document (schema_version 1).
@@ -125,10 +128,14 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 	for _, n := range names {
 		p := cfg.Profiles[n]
 		base, redacted := safeBaseURL(p.BaseURL)
-		snap.Profiles = append(snap.Profiles, profileEntry{CodexAccount: p.CodexAccount, Name: n, Backend: p.BackendName(), BaseURL: base,
+		entry := profileEntry{CodexAccount: p.CodexAccount, Name: n, Backend: p.BackendName(), BaseURL: base,
 			BaseURLRedacted: redacted, Model: p.Model, Endpoint: p.Endpoint, UseFor: p.UseFor,
 			ReasoningEffort: p.ReasoningEffort, ServiceTier: p.ServiceTier, AuthMode: authMode(p),
-			ToolRestrictions: p.SupportsToolRestrictions()}.withAvailability(p))
+			ToolRestrictions: p.SupportsToolRestrictions()}.withAvailability(p)
+		if isThirdPartyClaudeGateway(p) {
+			entry.LastSuccessAt = readGatewaySuccess(path, n, p)
+		}
+		snap.Profiles = append(snap.Profiles, entry)
 	}
 	envName := os.Getenv("OFFLOAD_PROFILE")
 	switch {

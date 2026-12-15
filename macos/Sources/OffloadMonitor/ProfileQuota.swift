@@ -11,6 +11,7 @@ struct ProfileQuota: Codable, Equatable {
     var status: String
     var group: String?
     var updatedAt: String?
+    var retryAt: String?
     var remainingFraction: Double?
     var buckets: [Bucket]?
 

@@ -593,6 +593,8 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	rec.ProfileAlias, rec.Transcript = profileAlias, transcriptState
 	if rec.Status != "ok" {
 		recordRunFailure(config.Path(), rec.Profile, rec.ErrorKind, rec.Error+"\n"+rec.Result)
+	} else {
+		recordRunSuccess(config.Path(), o, time.Now())
 	}
 	if th != nil {
 		rec.Thread, rec.ThreadStart = th.key, th.start

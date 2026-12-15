@@ -127,6 +127,11 @@ final class ProfilesModel: ObservableObject {
 
     static let offNotice = "Offload is off, so profile checks are paused. Turn Offload on in Settings > Offload to check profiles."
 
+    func nextRecovery(for entry: ProfileEntry) -> Date? {
+        guard entry.isUnavailable, !checksBlocked(), entry.quota?.status != "exhausted" else { return nil }
+        return (lastAttempt[entry.name] ?? entry.unavailableDate)?.addingTimeInterval(recoveryInterval)
+    }
+
     func startUnavailableTests() {
         if checksBlocked() { blockedNotice = Self.offNotice; return }
         guard !busy, !batchRunning, batchTask == nil else { return }

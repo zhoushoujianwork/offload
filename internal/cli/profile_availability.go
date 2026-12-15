@@ -71,6 +71,15 @@ func recordRunFailure(path, profile, errorKind, message string) {
 	if profile == "" {
 		return
 	}
+	if errorKind == "quota_exhausted" {
+		// Only AGY has native subscription windows. Gateway recovery uses the normal recheck.
+		if cfg, err := config.Load(path); err == nil {
+			if p, ok := cfg.Profiles[profile]; ok && isThirdPartyClaudeGateway(p) {
+				_ = config.SetUnavailable(path, profile, "quota exhausted", time.Now())
+			}
+		}
+		return
+	}
 	if permanent, category := config.ClassifyFailure(errorKind, message); permanent {
 		_ = config.SetUnavailable(path, profile, config.FailureReason(category, message), time.Now())
 	}
@@ -101,6 +110,16 @@ func retestProfile(ctx context.Context, path, name string) (probeOutcome, error)
 	if err := config.CheckEnabledAt(path); err != nil {
 		return probeOutcome{}, err
 	}
+	// Reload after acquiring the lock so the recorded fingerprint matches the probed config.
+	cfg, err = config.Load(path)
+	if err != nil {
+		return probeOutcome{}, errConfigUnreadable
+	}
+	canonical, p, err = cfg.Resolve(canonical)
+	if err != nil {
+		return probeOutcome{}, errors.New("unknown profile")
+	}
+	beforeFP := profileFingerprint(canonical, p)
 	out := probeProfile(ctx, path, canonical)
 	// A refusal by the worker is not a probe result: keep the stored availability and reason as they are.
 	if out.ErrorKind == config.DisabledErrorKind {
@@ -109,8 +128,10 @@ func retestProfile(ctx context.Context, path, name string) (probeOutcome, error)
 	switch {
 	case out.ErrorKind == "canceled" || ctx.Err() != nil:
 		return probeOutcome{ErrorKind: "canceled", Message: "profile test canceled"}, nil
+	case out.ErrorKind == "quota_exhausted" && isThirdPartyClaudeGateway(p):
+		return out, config.SetUnavailable(path, canonical, "quota exhausted", time.Now())
 	case out.OK:
-		return out, config.MarkAvailable(path, canonical)
+		return out, recordRetestSuccess(path, canonical, p, beforeFP, time.Now())
 	}
 	permanent, category := config.ClassifyFailure(out.ErrorKind, out.Message)
 	if permanent || p.Unavailable != nil {
