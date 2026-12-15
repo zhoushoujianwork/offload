@@ -45,6 +45,8 @@ func (r *candidateRoute) next(ctx context.Context, cfg *config.Config, caller, p
 				return "", errors.New("--prefer must name an available caller candidate")
 			}
 			r.remaining = append([]string{prefer}, slices.Delete(r.remaining, i, i+1)...)
+		} else {
+			r.prioritizeVerified(cfg)
 		}
 		r.initialized = true
 		for _, name := range r.remaining {
@@ -76,6 +78,24 @@ func (r *candidateRoute) quotaError() error {
 		return fmt.Errorf("%w; earliest known reset %s", errExhausted, r.earliest.Local().Format(time.RFC3339))
 	}
 	return errExhausted
+}
+
+func (r *candidateRoute) prioritizeVerified(cfg *config.Config) {
+	if len(r.remaining) < 2 {
+		return
+	}
+	var preferred, unverified []string
+	for _, name := range r.remaining {
+		if isUnverifiedThirdPartyGateway(name, cfg.Profiles[name]) {
+			unverified = append(unverified, name)
+		} else {
+			preferred = append(preferred, name)
+		}
+	}
+	if len(preferred) == 0 || len(unverified) == 0 {
+		return
+	}
+	r.remaining = append(preferred, unverified...)
 }
 
 func (r *candidateRoute) filter(cfg *config.Config, data quota.Snapshot) {

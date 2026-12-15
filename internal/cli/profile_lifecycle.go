@@ -138,6 +138,12 @@ func cmdProfileLifecycle(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		err = config.DeleteProfile(config.Path(), name)
+		if err == nil {
+			// Recreating a deleted profile, even identically, starts unchecked.
+			if removeErr := os.Remove(gatewayStatusPath(config.Path(), name)); removeErr != nil && !os.IsNotExist(removeErr) {
+				fmt.Fprintln(stderr, "offload: could not remove saved gateway verification")
+			}
+		}
 		if err == nil && account {
 			err = config.RemoveManagedAccount(p.CodexAccount)
 		}

@@ -176,6 +176,9 @@ struct OffloadSettingsView: View {
 
 struct ProfilesSettingsView: View {
     @ObservedObject var profiles: ProfilesModel
+    @State private var showingOverview = true
+    @State private var confirmBack = false
+    @State private var creating = false
     @State private var accountName = ""
     @State private var selection: String = ""
     @State private var draft = ProfileDraft.new()
@@ -188,6 +191,7 @@ struct ProfilesSettingsView: View {
 
     init(profiles: ProfilesModel, initialDraft: ProfileDraft = .new()) {
         self.profiles = profiles
+        _showingOverview = State(initialValue: initialDraft.isNew)
         _draft = State(initialValue: initialDraft)
         _selection = State(initialValue: initialDraft.isNew ? "" : initialDraft.name)
     }
@@ -196,10 +200,56 @@ struct ProfilesSettingsView: View {
     private var names: [String] { snap?.profiles.map(\.name) ?? [] }
 
     var body: some View {
+        Group {
+            if showingOverview {
+                ProfileOverview(profiles: profiles, selection: $selection) { name in
+                    if let name { choose(name) } else { newProfile() }
+                    showingOverview = false
+                }
+            } else {
+                editor
+            }
+        }
+        .onAppear { profiles.refreshIfStale(); syncSelection() }
+        .onChange(of: profiles.snapshot) { _ in
+            if !showingOverview { syncSelection() }
+        }
+        .onChange(of: draft) { _ in profiles.hasUnsavedEdits = draft.isDirty }
+        .alert("放弃未保存的修改？", isPresented: $confirmBack) {
+            Button("放弃修改", role: .destructive) { backToOverview() }
+            Button("继续编辑", role: .cancel) {}
+        }
+    }
+
+    private func newProfile() {
+        creating = true
+        draft = .new()
+        selection = ""
+        formError = nil
+        changedOnDisk = false
+        notice = nil
+        profiles.clearActionError()
+    }
+
+    private func backToOverview() {
+        draft = .new()
+        creating = false
+        profiles.hasUnsavedEdits = false
+        showingOverview = true
+    }
+
+    private var editor: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button {
+                    if draft.isDirty { confirmBack = true } else { backToOverview() }
+                } label: { Label("状态总览", systemImage: "chevron.left") }
+                .controlSize(.small).disabled(profiles.busy)
+                Text(snap?.activeDescription ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(1).help(snap?.activeDescription ?? "")
+                Spacer(minLength: 0)
+            }
             if let s = snap {
-                Text(s.activeDescription).font(.system(size: 11)).foregroundStyle(.secondary)
-                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 Text("Choosing a profile affects new runs only. Workers that are already running keep the profile they started with.")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 callerDefaults(s)
@@ -223,9 +273,6 @@ struct ProfilesSettingsView: View {
             actions
         }
         .padding(14)
-        .onAppear { profiles.refreshIfStale(); syncSelection() }
-        .onChange(of: profiles.snapshot) { _ in syncSelection() }
-        .onChange(of: draft) { _ in profiles.hasUnsavedEdits = draft.isDirty }
         .alert("Delete profile \(deleteTarget?.name ?? "")?", isPresented: $confirmingDelete) {
             Button("Delete Profile", role: .destructive) { deleteProfile(account: false) }
             if canDeleteAccount {
@@ -316,7 +363,7 @@ struct ProfilesSettingsView: View {
             }
             .frame(maxWidth: 360)
             .disabled(profiles.busy || snap == nil)
-            Button("New") { draft = ProfileDraft.new(); selection = ""; formError = nil; notice = nil }
+            Button("New") { newProfile() }
                 .disabled(profiles.busy || snap == nil)
             Spacer()
             if profiles.busy { ProgressView().controlSize(.small) }
@@ -516,7 +563,7 @@ struct ProfilesSettingsView: View {
                     QuotaButton(entry: e, profiles: profiles)
                 }
                 if e.backend != "agy" || e.isDisabled || e.isUnavailable {
-                    Label(ProfilePresentation.testing(profiles.testing.contains(e.name)) ?? (e.isDisabled ? "Disabled" : (e.isUnavailable ? "Unavailable" : "Available")),
+                    Label(ProfilePresentation.testing(profiles.testing.contains(e.name)) ?? (e.isDisabled ? "Disabled" : (e.isUnavailable ? "Unavailable" : (e.isClaudeGateway && e.lastSuccessAt == nil ? "Unchecked" : "Available"))),
                           systemImage: e.isDisabled ? "pause.circle" : (e.isUnavailable ? "exclamationmark.triangle.fill" : "checkmark.circle"))
                         .foregroundStyle(e.isUnavailable ? .orange : .secondary).font(.system(size: 11)).lineLimit(1)
                         .help(e.isUnavailable ? e.unavailableDetail : "")
@@ -625,6 +672,7 @@ struct ProfilesSettingsView: View {
 
     private func choose(_ name: String) {
         guard let e = snap?.entry(name) else { return }
+        creating = false
         selection = name
         draft = ProfileDraft(editing: e)
         changedOnDisk = false
@@ -637,7 +685,7 @@ struct ProfilesSettingsView: View {
         guard let s = snap else { return }
         if draft.isNew {
             // First load: select the active profile. A form the user is filling in is never replaced.
-            if selection.isEmpty && !s.profiles.isEmpty && !draft.isDirty {
+            if !creating && selection.isEmpty && !s.profiles.isEmpty && !draft.isDirty {
                 choose(s.entry(s.active)?.name ?? s.profiles[0].name)
             }
             return
@@ -707,7 +755,7 @@ struct ProfilesSettingsView: View {
         Task {
             if await profiles.save(request) {
                 draft.secret = ""
-                if wasNew { selection = request.name }
+                if wasNew { creating = false; selection = request.name }
                 changedOnDisk = false
                 if let e = profiles.snapshot?.entry(request.name) { draft = ProfileDraft(editing: e) }
                 notice = wasNew ? "Created \"\(request.name)\" and set it as the default for new runs." : "Saved \"\(request.name)\"."

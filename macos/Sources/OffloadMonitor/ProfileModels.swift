@@ -4,6 +4,7 @@ import Foundation
 
 struct ProfileEntry: Codable, Equatable, Identifiable {
     var quota: ProfileQuota? = nil
+    var lastSuccessAt: String? = nil
     var useFor: String? = nil
     var codexAccount: String? = nil
     var name: String
@@ -436,6 +437,7 @@ extension ProfileDraft {
         guard let stored else { return draft.isDirty ? .keepEdits : .removed }
         var comparable = stored
         comparable.quota = original.quota
+        comparable.lastSuccessAt = original.lastSuccessAt
         if comparable == original { return .none }
         return draft.isDirty ? .keepEdits : .reload(stored)
     }
@@ -447,6 +449,7 @@ enum ProfilePresentation {
         let base = p.model.isEmpty ? p.name : "\(p.name) — \(p.model)"
         if p.isDisabled { return "\(base) (disabled)" }
         if p.isUnavailable { return "\(base) (unavailable)" }
+        if p.isClaudeGateway && p.lastSuccessAt == nil { return "\(base) (unchecked)" }
         if let quota = p.quota { return "\(base) · \(quota.summary)" }
         return base
     }

@@ -117,6 +117,20 @@ result goes to stdout. Exhaustion returns a nonzero exit and `quota_exhausted`.
 A terminal AGY quota warning counts even when ACP ends normally, including a
 third-party usage limit. A new invocation can try a replenished pool again.
 
+### Profile status
+
+Settings → Profiles opens a searchable overview. Select a row to see details,
+check a connection or edit the profile. The editor retains caller defaults,
+profile creation, and account settings. Filters separate failures, unchecked
+profiles and disabled profiles.
+
+Claude gateways show availability without a balance estimate. A successful CLI
+run or manual check records `last_success_at` for that configuration. Existing
+gateways start unchecked until a matching success is recorded. The app rechecks
+unavailable profiles every 30 minutes while enabled. Manual checks make a small
+real model request and may incur a charge. Unchecked gateways remain eligible
+after verified choices in an unpinned caller pool.
+
 ### Subscription usage
 
 For an AGY profile, click the quota badge in Settings → Profiles to see the
