@@ -26,8 +26,12 @@ enum CLIError: LocalizedError, Equatable {
 /// Runs the bundled `offload` for profile and agent-skill management. Request bodies (which may hold a
 /// secret) go through stdin only, never argv, and nothing from stdin or stdout is logged.
 struct OffloadCLI {
+    static let defaultAccountLoginTimeout: TimeInterval = 600
+    static let accountCheckTimeout: TimeInterval = 60
+
     var executable: URL
     var timeout: TimeInterval = 15
+    var accountLoginTimeout: TimeInterval = OffloadCLI.defaultAccountLoginTimeout
 
     func run(_ args: [String], stdin: Data? = nil, secrets: [String] = [], maxOutput: Int = 2_000_000,
              control: ProcessControl? = nil, commandTimeout: TimeInterval? = nil,
@@ -157,6 +161,46 @@ struct OffloadCLI {
             return doc
         }
         return try OffloadSwitch.decode(out.stdout)
+    }
+
+    // MARK: Managed accounts
+
+    func accountsList() async throws -> AccountsSnapshot {
+        try AccountsSnapshot.decode(try await run(["accounts", "list", "--json"]))
+    }
+
+    static func accountActionArguments(_ action: AccountAction, backend: String, name: String) -> [String]? {
+        guard AccountValidation.validBackend(backend), AccountValidation.validName(name) else { return nil }
+        return ["accounts", action.rawValue, backend, name]
+    }
+
+    static func safeAccountActionFailure(_ action: AccountAction) -> String {
+        switch action {
+        case .login: return "账号登录未完成，请检查浏览器授权后重试。"
+        case .check: return "账号检测失败，请稍后重试或重新登录。"
+        case .enable: return "启用账号失败，请稍后重试。"
+        case .disable: return "停用账号失败，请稍后重试。"
+        }
+    }
+
+    /// Runs `offload accounts login|check|enable|disable <backend> <name>`.
+    /// Exit 0 is success (no JSON expected). Never surfaces raw stdout/stderr or secrets.
+    func runAccountAction(_ action: AccountAction, backend: String, name: String,
+                          control: ProcessControl? = nil) async throws {
+        guard let args = Self.accountActionArguments(action, backend: backend, name: name) else {
+            throw CLIError.invalidArgument("无效的账号参数。")
+        }
+        let actionTimeout: TimeInterval
+        switch action {
+        case .login: actionTimeout = accountLoginTimeout
+        case .check: actionTimeout = max(timeout, Self.accountCheckTimeout)
+        case .enable, .disable: actionTimeout = timeout
+        }
+        do {
+            _ = try await run(args, control: control, commandTimeout: actionTimeout)
+        } catch CLIError.failed, CLIError.tooLarge {
+            throw CLIError.failed(Self.safeAccountActionFailure(action))
+        }
     }
 
     // MARK: Agent skills

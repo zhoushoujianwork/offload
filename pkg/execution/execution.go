@@ -28,6 +28,7 @@ import (
 type Profile struct {
 	Disabled                                              bool
 	Backend, BaseURL, Model, ReasoningEffort, ServiceTier string
+	Account                                               string `json:",omitempty"`
 	CodexAccount, IdleTimeout, Endpoint                   string
 	// AuthMode is empty for a gateway Claude profile (BaseURL plus Token or TokenCmd) or "native" for a
 	// Claude profile that uses the installed Claude Code's own official login. A native profile has no
@@ -209,7 +210,7 @@ var activeRuns sync.Map
 
 func internalProfile(p Profile) config.Profile {
 	return config.Profile{Disabled: p.Disabled, Backend: p.Backend, BaseURL: p.BaseURL, Model: p.Model,
-		ReasoningEffort: p.ReasoningEffort, ServiceTier: p.ServiceTier, CodexAccount: p.CodexAccount,
+		ReasoningEffort: p.ReasoningEffort, ServiceTier: p.ServiceTier, Account: p.Account, CodexAccount: p.CodexAccount,
 		IdleTimeout: p.IdleTimeout, Endpoint: p.Endpoint, AuthMode: p.AuthMode, TokenCmd: p.TokenCmd, Token: p.Token}
 }
 
@@ -244,7 +245,7 @@ func LoadConfig(path, name string) (Config, error) {
 	}
 	return Config{ProfileName: canonical, Profile: Profile{Disabled: p.Disabled, Backend: p.Backend, BaseURL: p.BaseURL,
 		Model: p.Model, ReasoningEffort: p.ReasoningEffort, ServiceTier: p.ServiceTier,
-		CodexAccount: p.CodexAccount, IdleTimeout: p.IdleTimeout, Endpoint: p.Endpoint, AuthMode: p.AuthMode, TokenCmd: p.TokenCmd, Token: p.Token},
+		Account: p.Account, CodexAccount: p.CodexAccount, IdleTimeout: p.IdleTimeout, Endpoint: p.Endpoint, AuthMode: p.AuthMode, TokenCmd: p.TokenCmd, Token: p.Token},
 		Limits: Limits{MaxWorkers: c.Limits.MaxWorkers, GoMaxProcs: c.Limits.GoMaxProcs, GoParallelism: c.Limits.GoParallelism}}, nil
 }
 

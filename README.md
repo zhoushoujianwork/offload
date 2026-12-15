@@ -41,8 +41,7 @@ from the current source with `go install .`.
 
 ### Antigravity CLI
 
-Install `agy` on your PATH and sign in once with `agy acp --login` or an interactive
-`agy` session. Offload uses the existing Antigravity credentials.
+Install `agy` on your PATH. Use `agy login` for an unbound profile or create an isolated account in Settings → 账号管理.
 [Antigravity ACP setup](https://antigravity.google/docs/cli/acp/)
 
 ```sh
@@ -148,17 +147,45 @@ the ACP model catalog, without sending a model prompt.
   If all are exhausted the command exits 1 before sending a prompt and reports
   the earliest known recovery. Runtime quota errors also trigger a refresh.
 * Unmapped or ambiguous models show unknown. Stale data never blocks a run.
-  Profiles use the local AGY login and share one private cache at
+  Unbound profiles use the local AGY login and share one private cache at
   `$XDG_CONFIG_HOME/offload/agy-quota.json` (default `~/.config/offload/`).
   Refresh after changing the native login.
 
 Explicit `-p`, `-m`, `OFFLOAD_PROFILE`, resumes, named threads and exclusive events
 files pin a single attempt. After tool use, inspect partial work before continuing.
-Other failures, including generic rate limits, do not trigger a switch.
+A confirmed managed account sign-in failure may also skip to another configured candidate before any tool use. Generic rate limits do not trigger a switch.
 
 **Execution scope:** default-policy Codex workers bypass approvals and sandboxing.
 `-w` communicates write intent; it does not enforce a filesystem boundary. Give
 workers a clear task and authorization scope. See [permissions](docs/guide.md#permissions).
+
+## 账号管理
+
+在设置 → 账号管理中添加 Codex、Claude 或 AGY 账号，完成官方 CLI 的浏览器授权后，在 Profiles 选择关联账号。名称由 1 至 32 个小写字母、数字和短横线组成，首位不能是短横线。相同平台下的账号名称是稳定标识，可以绑定多个模型。保留空选择即可沿用系统登录。第三方代理仍在 Profiles 管理，支持用 `token_cmd` 从本机钥匙串获取凭证。
+
+```sh
+offload accounts list --json
+offload accounts login agy work
+offload accounts login claude work
+offload accounts login codex personal
+offload accounts check agy work
+offload accounts disable claude work
+offload accounts enable claude work
+offload accounts sync --json
+```
+
+修改已有 Profile 时只提交需要变更的字段。Claude 官方账号要求 `auth_mode` 为 `native`。用空字符串解除绑定。修改绑定后，已有 Claude 和 AGY 会话要求恢复原绑定才能续接。
+
+```sh
+echo '{"name":"existing-agy","account":"work"}' | offload profile save --json
+echo '{"name":"existing-claude","auth_mode":"native","account":"work"}' | offload profile save --json
+echo '{"name":"existing-codex","codex_account":"personal"}' | offload profile save --json
+```
+
+- 新账号使用本机 Offload 配置目录中的 `<backend>-accounts/<name>`。Codex 使用独立 `CODEX_HOME` 和权限 0600 的 OAuth 文件，Claude 使用独立 `CLAUDE_CONFIG_DIR`，AGY 使用独立 HOME 和 XDG 目录。原生凭证由各 CLI 管理。账号环境隔离不提供文件系统沙箱。
+- 旧 Codex 链接只在用户明确选择迁移时替换。新授权在临时目录完成，原凭证可读时核对账号 ID，成功后原子替换本地链接。断链无法核对原身份，务必选回原账号。不会删除外部文件。重新授权 Claude 或 AGY 时也请选回原账号。
+- App 开启时约每五分钟静默检查一次。Codex 通过官方 app-server 获取额度，遇到认证拒绝时尝试一次刷新。AGY 按账号缓存动态模型和额度池。Claude 使用官方登录状态和调用时的原生续期，不估算余额。未检测、网络异常和余额为零分别处理。
+- 明确的登录失效会暂停关联 Profile。进入账号管理点击重新登录，按服务商要求完成授权。后台不会自动打开浏览器，停用或外部链接账号不自动续期。账号使用中无法同时迁移。只在已配置候选集合内、无工具调用且可安全重试时，认证失败才允许切换。手动指定和续接任务保持原绑定。
 
 ## Codex account profiles
 

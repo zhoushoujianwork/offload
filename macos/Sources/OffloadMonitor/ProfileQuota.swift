@@ -84,7 +84,13 @@ struct QuotaButton: View {
                     Text("Updated " + ProfileQuota.localTime(quota?.updatedAt)).foregroundStyle(.secondary)
                     Spacer()
                     Button(profiles.refreshingQuota ? "Refreshing…" : "Refresh") {
-                        Task { await profiles.refreshQuota() }
+                        Task {
+                            if entry.backend == "codex", let account = entry.codexAccount {
+                                await profiles.checkCodexQuota(account)
+                            } else {
+                                await profiles.refreshQuota()
+                            }
+                        }
                     }
                     .disabled(profiles.refreshingQuota || profiles.checksPaused)
                 }

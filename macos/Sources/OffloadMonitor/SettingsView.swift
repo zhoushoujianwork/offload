@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case offload = "Offload", profiles = "Profiles", skills = "Agent skills", app = "App"
+    case offload = "Offload", profiles = "Profiles", accounts = "账号管理", skills = "Agent skills", app = "App"
     var id: String { rawValue }
 }
 
@@ -19,6 +19,7 @@ enum SettingsLayout {
 /// The native Settings window. Fixed size; every tab is laid out to fit without scrolling.
 struct SettingsView: View {
     @ObservedObject var profiles: ProfilesModel
+    @ObservedObject var accounts: AccountsModel
     @ObservedObject var skills: AgentSkillsModel
     @ObservedObject var updates: UpdateManager
     @ObservedObject var motion: MotionController
@@ -29,14 +30,15 @@ struct SettingsView: View {
 
     @MainActor
     init(profiles: ProfilesModel, skills: AgentSkillsModel, updates: UpdateManager, motion: MotionController,
-         offloadSwitch: OffloadSwitchModel? = nil, monitor: MonitorModel? = nil, tab: SettingsTab = .offload,
-         navigator: SettingsNavigator? = nil) {
+         accounts: AccountsModel? = nil, offloadSwitch: OffloadSwitchModel? = nil, monitor: MonitorModel? = nil,
+         tab: SettingsTab = .offload, navigator: SettingsNavigator? = nil) {
         self.navigator = navigator ?? SettingsNavigator()
         self.profiles = profiles
+        self.accounts = accounts ?? AccountsModel(testingSnapshot: nil)
         self.skills = skills
         self.updates = updates
         self.motion = motion
-        // Headless callers pass neither; the App always passes both.
+        // Headless callers pass neither; the App always passes all.
         self.offloadSwitch = offloadSwitch ?? OffloadSwitchModel(testing: nil)
         self.monitor = monitor ?? MonitorModel(testingSnapshot: nil)
         _tab = State(initialValue: tab)
@@ -54,7 +56,8 @@ struct SettingsView: View {
             Group {
                 switch tab {
                 case .offload: OffloadSettingsView(model: offloadSwitch, monitor: monitor)
-                case .profiles: ProfilesSettingsView(profiles: profiles)
+                case .profiles: ProfilesSettingsView(profiles: profiles, accounts: accounts, openAccounts: { tab = .accounts })
+                case .accounts: AccountsView(accounts: accounts, profiles: profiles, openProfiles: { tab = .profiles })
                 case .skills: SkillsSettingsView(skills: skills)
                 case .app: AppSettingsView(updates: updates, motion: motion)
                 }
@@ -176,6 +179,8 @@ struct OffloadSettingsView: View {
 
 struct ProfilesSettingsView: View {
     @ObservedObject var profiles: ProfilesModel
+    @ObservedObject var accounts: AccountsModel
+    var openAccounts: (() -> Void)?
     @State private var showingOverview = true
     @State private var confirmBack = false
     @State private var creating = false
@@ -189,8 +194,10 @@ struct ProfilesSettingsView: View {
     @State private var confirmingDelete = false
     @State private var deleteTarget: ProfileEntry?
 
-    init(profiles: ProfilesModel, initialDraft: ProfileDraft = .new()) {
+    init(profiles: ProfilesModel, accounts: AccountsModel? = nil, initialDraft: ProfileDraft = .new(), openAccounts: (() -> Void)? = nil) {
         self.profiles = profiles
+        self.accounts = accounts ?? AccountsModel(testingSnapshot: nil)
+        self.openAccounts = openAccounts
         _showingOverview = State(initialValue: initialDraft.isNew)
         _draft = State(initialValue: initialDraft)
         _selection = State(initialValue: initialDraft.isNew ? "" : initialDraft.name)
@@ -210,7 +217,7 @@ struct ProfilesSettingsView: View {
                 editor
             }
         }
-        .onAppear { profiles.refreshIfStale(); syncSelection() }
+        .onAppear { profiles.refreshIfStale(); accounts.refreshIfStale(); syncSelection() }
         .onChange(of: profiles.snapshot) { _ in
             if !showingOverview { syncSelection() }
         }
@@ -401,18 +408,7 @@ struct ProfilesSettingsView: View {
                 if draft.isCodex {
                     codexRows
                 } else if draft.isAgy {
-                    GridRow {
-                        label("Model")
-                        TextField("optional: inherit Antigravity default", text: $draft.model).textFieldStyle(.roundedBorder)
-                    }
-                    GridRow {
-                        label("Reasoning")
-                        Picker("Reasoning", selection: $draft.reasoning) {
-                            Text("inherit").tag("")
-                            ForEach(ProfileDraft.agyEfforts.dropFirst(), id: \.self) { Text($0).tag($0) }
-                        }
-                        .labelsHidden().frame(width: 200)
-                    }
+                    agyRows
                 } else {
                     claudeRows
                 }
@@ -425,10 +421,37 @@ struct ProfilesSettingsView: View {
         }
     }
 
+    @ViewBuilder private var agyRows: some View {
+        let catalog = ProfileAccountCatalog.build(backend: "agy", boundName: draft.account, accounts: accounts.snapshot)
+        GridRow {
+            label("Account")
+            accountBindingField(selection: $draft.account, catalog: catalog)
+        }
+        GridRow {
+            label("Model")
+            TextField("optional: inherit Antigravity default", text: $draft.model).textFieldStyle(.roundedBorder)
+        }
+        GridRow {
+            label("Reasoning")
+            Picker("Reasoning", selection: $draft.reasoning) {
+                Text("inherit").tag("")
+                ForEach(ProfileDraft.agyEfforts.dropFirst(), id: \.self) { Text($0).tag($0) }
+            }
+            .labelsHidden().frame(width: 200)
+        }
+    }
+
     @ViewBuilder private var claudeRows: some View {
         GridRow {
             label("Model")
             TextField("required", text: $draft.model).textFieldStyle(.roundedBorder)
+        }
+        if draft.credential == .native {
+            let catalog = ProfileAccountCatalog.build(backend: "claude", boundName: draft.account, accounts: accounts.snapshot)
+            GridRow {
+                label("Account")
+                accountBindingField(selection: $draft.account, catalog: catalog)
+            }
         }
         if draft.credential != .native {
             GridRow {
@@ -470,19 +493,24 @@ struct ProfilesSettingsView: View {
     }
 
     @ViewBuilder private var codexRows: some View {
+        let catalog = ProfileAccountCatalog.build(backend: "codex", boundName: draft.codexAccount,
+                                                  accounts: accounts.snapshot, legacyCodexAccounts: snap?.managedAccounts)
         GridRow {
             label("Account")
-            HStack {
-                Picker("Account", selection: $draft.codexAccount) {
-                    Text("System Codex account").tag("")
-                    ForEach(snap?.managedAccounts ?? [], id: \.self) { Text($0).tag($0) }
-                    if !draft.codexAccount.isEmpty && !(snap?.managedAccounts ?? []).contains(draft.codexAccount) {
-                        Text(draft.codexAccount + " (unavailable)").tag(draft.codexAccount)
-                    }
-                }.labelsHidden()
-                Button("Link…") { linkAccount() }
-                    .disabled(profiles.busy || profiles.accountLoginRunning || (accountName.isEmpty && draft.codexAccount.isEmpty))
-                    .help("Link the named account, or the selected account when the name is empty, to a shared auth.json.")
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Picker("Account", selection: $draft.codexAccount) {
+                        ForEach(catalog.options) { option in
+                            Text(option.title).tag(option.name)
+                        }
+                    }.labelsHidden()
+                    Button("Link…") { linkAccount() }
+                        .disabled(profiles.busy || profiles.accountLoginRunning || (accountName.isEmpty && draft.codexAccount.isEmpty))
+                        .help("Link the named account, or the selected account when the name is empty, to a shared auth.json.")
+                }
+                if let warning = catalog.summaryWarning {
+                    accountWarningRow(warning)
+                }
             }
         }
         GridRow {
@@ -653,6 +681,37 @@ struct ProfilesSettingsView: View {
     private var missingSecret: Bool {
         !draft.isCodex && !draft.isAgy && (draft.credential == .token || draft.credential == .tokenCmd)
             && draft.secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @ViewBuilder private func accountBindingField(selection: Binding<String>, catalog: ProfileAccountCatalog) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Picker("Account", selection: selection) {
+                    ForEach(catalog.options) { option in
+                        Text(option.title).tag(option.name)
+                    }
+                }
+                .labelsHidden()
+                if let openAccounts {
+                    Button("账号管理") { openAccounts() }.controlSize(.small)
+                }
+            }
+            if let warning = catalog.summaryWarning {
+                accountWarningRow(warning)
+            }
+        }
+    }
+
+    private func accountWarningRow(_ warning: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(warning).font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1).truncationMode(.tail)
+                .help(warning)
+            if let openAccounts {
+                Spacer(minLength: 2)
+                Button("去修复") { openAccounts() }.controlSize(.mini)
+            }
+        }
     }
 
     private func label(_ s: String) -> some View {

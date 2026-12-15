@@ -18,6 +18,7 @@ import (
 type Profile struct {
 	Disabled        bool     `json:"disabled,omitempty"`
 	UseFor          string   `json:"use_for,omitempty"`
+	Account         string   `json:"account,omitempty"`
 	CodexAccount    string   `json:"codex_account,omitempty"`
 	Aliases         []string `json:"aliases,omitempty"`
 	IdleTimeout     string   `json:"idle_timeout,omitempty"`
@@ -188,6 +189,12 @@ func (p Profile) UsesNativeAuth() bool {
 // ValidateAuthMode checks the persisted auth_mode. Native profiles are Claude-only, need a model and
 // carry no gateway settings, because the worker neither sets nor reads them.
 func (p Profile) ValidateAuthMode() error {
+	if p.Account != "" && (!accountName.MatchString(p.Account) || !(p.BackendName() == "agy" || p.BackendName() == "claude" && p.UsesNativeAuth())) {
+		return errors.New("account requires native Claude or AGY authentication")
+	}
+	if p.CodexAccount != "" && p.BackendName() != "codex" {
+		return errors.New("codex_account requires Codex")
+	}
 	switch p.AuthMode {
 	case "":
 		return nil

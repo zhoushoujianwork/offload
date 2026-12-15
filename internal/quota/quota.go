@@ -1,5 +1,5 @@
 // Package quota reads Antigravity's native account usage without sending a prompt.
-// A single native login is shared by all AGY profiles, including aliases.
+// Legacy profiles (empty account) share the original cache; managed accounts are isolated per account.
 package quota
 
 import (
@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 )
 
 const MaxAge = 5 * time.Minute
+
+var safeAccountName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 type Bucket struct {
 	ID        string    `json:"id"`
@@ -153,7 +156,7 @@ func match(groups []nativeGroup, choices []worker.ModelChoice, current string) S
 	return s
 }
 
-func query(ctx context.Context) (Snapshot, error) {
+func query(ctx context.Context, account string) (Snapshot, error) {
 	var reply struct {
 		Status  string
 		Command struct {
@@ -163,6 +166,16 @@ func query(ctx context.Context) (Snapshot, error) {
 	}
 	cmd := exec.CommandContext(ctx, "agy", "usage", "--json")
 	cmd.WaitDelay = time.Second
+	if account != "" {
+		if !safeAccountName.MatchString(account) || !config.AccountUsable("agy", account) {
+			return Snapshot{}, config.ErrAccount
+		}
+		env, err := config.AccountEnv(os.Environ(), "agy", account)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		cmd.Env = env
+	}
 	raw, err := cmd.Output()
 	if err != nil || json.Unmarshal(raw, &reply) != nil || reply.Status != "SUCCESS" || reply.Command.Name != "usage" || len(reply.Command.Data.Groups) == 0 {
 		return Snapshot{}, errors.New("AGY usage unavailable")
@@ -171,7 +184,7 @@ func query(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	choices, current, _, err := worker.DiscoverModels(ctx, config.Profile{Backend: "agy"}, dir)
+	choices, current, _, err := worker.DiscoverModels(ctx, config.Profile{Backend: "agy", Account: account}, dir)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -180,21 +193,45 @@ func query(ctx context.Context) (Snapshot, error) {
 
 func cachePath() string { return filepath.Join(config.Dir(), "agy-quota.json") }
 
-func Cached() Snapshot {
+func cachePathFor(account string) (string, error) {
+	if account == "" {
+		return cachePath(), nil
+	}
+	if !safeAccountName.MatchString(account) {
+		return "", errors.New("invalid AGY account name")
+	}
+	return filepath.Join(config.Dir(), "agy-quota-"+account+".json"), nil
+}
+
+func Cached() Snapshot { return CachedFor("") }
+
+func CachedFor(account string) Snapshot {
+	path, err := cachePathFor(account)
+	if err != nil {
+		return Snapshot{}
+	}
+	return readCache(path)
+}
+
+func readCache(path string) Snapshot {
 	var s Snapshot
-	raw, err := os.ReadFile(cachePath())
+	raw, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(raw, &s) != nil {
 		return Snapshot{}
 	}
 	return s
 }
 
-func save(s Snapshot) error {
+func saveTo(path string, s Snapshot) error {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(config.Dir(), ".quota-*")
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".quota-*")
 	if err != nil {
 		return err
 	}
@@ -206,13 +243,27 @@ func save(s Snapshot) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), cachePath())
+	return os.Rename(f.Name(), path)
 }
 
-// Refresh coalesces concurrent app and CLI refreshes. Keep the previous
-// snapshot on failure for display only. Never exclude profiles on stale data.
+// Refresh coalesces concurrent app and CLI refreshes for the legacy AGY account.
 func Refresh(ctx context.Context, force bool) Snapshot {
-	s := Cached()
+	return RefreshFor(ctx, "", force)
+}
+
+// RefreshFor coalesces concurrent refreshes per AGY account. Empty account uses the
+// legacy cache path and inherited environment. Disabled or unusable managed accounts
+// are never invoked. Keep the previous snapshot on failure for display only. Never
+// exclude profiles on stale data.
+func RefreshFor(ctx context.Context, account string, force bool) Snapshot {
+	path, err := cachePathFor(account)
+	if err != nil {
+		return Snapshot{}
+	}
+	if account != "" && !config.AccountUsable("agy", account) {
+		return Snapshot{}
+	}
+	s := readCache(path)
 	start := time.Now()
 	due := func() bool {
 		if s.Attempt.After(start) && s.Attempt.Before(time.Now()) {
@@ -240,13 +291,23 @@ func Refresh(ctx context.Context, force bool) Snapshot {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	for {
-		lock, busy, err := slots.LockFile(cachePath() + ".lock")
+		lock, busy, err := slots.LockFile(path + ".lock")
 		if err != nil {
 			return s
 		}
 		if !busy {
 			defer lock.Release()
-			s = Cached()
+			if account != "" {
+				release, lockErr := config.LockAccount("agy", account, false)
+				if lockErr != nil {
+					return Snapshot{}
+				}
+				defer release()
+			}
+			if account != "" && !config.AccountUsable("agy", account) {
+				return Snapshot{}
+			}
+			s = readCache(path)
 			if !due() {
 				return s
 			}
@@ -254,11 +315,11 @@ func Refresh(ctx context.Context, force bool) Snapshot {
 		}
 		select {
 		case <-ctx.Done():
-			return Cached()
+			return readCache(path)
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
-	next, err := query(ctx)
+	next, err := query(ctx, account)
 	now := time.Now().UTC().Truncate(time.Second)
 	if err == nil {
 		s = next
@@ -266,7 +327,7 @@ func Refresh(ctx context.Context, force bool) Snapshot {
 	}
 	s.Failed = err != nil
 	s.Attempt = time.Now().UTC()
-	if save(s) != nil {
+	if saveTo(path, s) != nil {
 		s.Failed = true
 	}
 	return s

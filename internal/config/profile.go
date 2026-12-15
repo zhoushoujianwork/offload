@@ -174,6 +174,11 @@ func SaveProfile(path, name string, p Profile, add bool) error {
 	if err != nil {
 		return err
 	}
+	if p.Account != "" {
+		if _, err := AccountHome(p.BackendName(), p.Account, false); err != nil {
+			return err
+		}
+	}
 	if p.CodexAccount != "" {
 		if _, err := ManagedAccountHome(p.CodexAccount); err != nil {
 			return err
@@ -217,7 +222,7 @@ func SaveProfile(path, name string, p Profile, add bool) error {
 	if err := json.Unmarshal(encoded, &known); err != nil {
 		return err
 	}
-	for _, key := range []string{"disabled", "use_for", "codex_account", "aliases", "backend", "base_url", "model", "token", "token_cmd", "reasoning_effort", "service_tier", "idle_timeout", "endpoint", "auth_mode"} {
+	for _, key := range []string{"disabled", "use_for", "account", "codex_account", "aliases", "backend", "base_url", "model", "token", "token_cmd", "reasoning_effort", "service_tier", "idle_timeout", "endpoint", "auth_mode"} {
 		delete(profile, key)
 	}
 	for key, value := range known {

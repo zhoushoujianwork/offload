@@ -28,6 +28,16 @@ func DiscoverModels(ctx context.Context, p config.Profile, dir string) (models [
 		models, err = gatewayModels(ctx, p)
 		return models, "", "claude-models-api", err
 	}
+	if id := p.AccountID(); id != "" {
+		unlock, err := config.LockAccount(p.BackendName(), id, false)
+		if err != nil {
+			return nil, "", "", err
+		}
+		defer unlock()
+	}
+	if !p.AccountAvailable() {
+		return nil, "", "", errors.New("managed account unavailable")
+	}
 	var cmd *exec.Cmd
 	switch p.BackendName() {
 	case "agy":
@@ -56,6 +66,15 @@ func DiscoverModels(ctx context.Context, p config.Profile, dir string) (models [
 		}
 		cmd = exec.CommandContext(ctx, bin, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--disable-slash-commands", "--setting-sources", "")
 		cmd.Env = childEnv(os.Environ(), Opts{Profile: p}, "")
+	}
+	if p.Account != "" {
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		cmd.Env, err = config.AccountEnv(cmd.Env, p.BackendName(), p.Account)
+		if err != nil {
+			return nil, "", source, err
+		}
 	}
 	cmd.Dir = dir
 	if err := ctx.Err(); err != nil {

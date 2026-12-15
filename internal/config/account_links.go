@@ -160,6 +160,11 @@ func LinkManagedAccount(name, source string) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
+	release, err := LockAccount("codex", name, true)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	if err := LinkAuthFile(home, source); err != nil {
 		if created {
 			_ = os.RemoveAll(home)
