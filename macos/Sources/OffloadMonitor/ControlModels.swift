@@ -186,12 +186,12 @@ final class ProfilesModel: ObservableObject {
     /// Sets (nil profile: clears) the default profile of one caller, then re-reads. Serialized with every other
     /// action through `busy`. A failed command changes nothing, shows its message and re-reads nothing.
     @discardableResult
-    func setCallerDefault(_ caller: CallerDefaultCaller, profile: String?) async -> Bool {
+    func setCallerDefault(_ caller: CallerDefaultCaller, profile: String?, fallbacks: [String] = []) async -> Bool {
         guard let cli, !busy else { return false }
         busy = true
         defer { busy = false }
         actionError = nil
-        do { try await cli.setCallerDefault(caller, profile: profile) } catch {
+        do { try await cli.setCallerDefault(caller, profile: profile, fallbacks: fallbacks) } catch {
             actionError = message(error)
             return false
         }

@@ -54,9 +54,10 @@ type profileSnapshot struct {
 	DelegationMode    string   `json:"delegation_mode"`
 	// CallerDefaults maps an explicit --caller ID to its default profile. It never changes
 	// configured_default, active or active_source, which stay global.
-	CallerDefaults map[string]string `json:"caller_defaults"`
-	Profiles       []profileEntry    `json:"profiles"`
-	Warnings       []string          `json:"warnings"`
+	CallerFallbacks map[string][]string `json:"caller_fallbacks,omitempty"`
+	CallerDefaults  map[string]string   `json:"caller_defaults"`
+	Profiles        []profileEntry      `json:"profiles"`
+	Warnings        []string            `json:"warnings"`
 }
 
 var errConfigUnreadable = errors.New("config could not be read or is invalid")
@@ -100,6 +101,7 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 		return snap, errConfigUnreadable
 	}
 	snap.ConfigExists = true
+	snap.CallerFallbacks = cfg.CallerFallbacks
 	snap.ConfiguredDefault = cfg.Default
 	for caller, name := range cfg.CallerDefaults {
 		snap.CallerDefaults[caller] = name

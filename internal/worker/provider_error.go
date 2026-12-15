@@ -25,6 +25,8 @@ func providerErrorKind(line []byte, messages ...string) string {
 				value = string(raw)
 			}
 			switch strings.ToLower(value) {
+			case "insufficient_quota", "quota_exhausted", "quota_exceeded", "usage_limit_reached":
+				return "quota_exhausted"
 			case "529", "overloaded", "overloaded_error", "model_capacity_exceeded", "capacity_exceeded":
 				return "capacity"
 			case "429", "rate_limit", "rate_limit_error", "rate_limit_exceeded":
@@ -63,6 +65,9 @@ func providerErrorKind(line []byte, messages ...string) string {
 		return kind
 	}
 	for _, message := range messages {
+		if quotaMessage.MatchString(strings.TrimSpace(message)) {
+			return "quota_exhausted"
+		}
 		if capacityMessage.MatchString(strings.TrimSpace(message)) {
 			return "capacity"
 		}
@@ -86,3 +91,7 @@ func terminalProviderKind(line []byte, previous string, messages ...string) stri
 	}
 	return providerErrorKind(line, messages...)
 }
+
+// Provider errors can carry details. Successful ACP messages must match the full notice.
+var quotaMessage = regexp.MustCompile(`(?i)^(?:(?:individual|monthly|daily|model|user) )?(?:quota (?:reached|exceeded|exhausted)|insufficient_quota|usage limit reached|you have exceeded your current quota)(?:[.!:]|$)`)
+var quotaNotice = regexp.MustCompile(`(?i)^(?:⚠️?\s*)?(?:individual |monthly |daily |model |user )?quota (?:reached|exceeded|exhausted)[.!]?(?:\s+please upgrade your subscription to increase your limits\.)?(?:\s+resets in [0-9dhms .]+)?$`)

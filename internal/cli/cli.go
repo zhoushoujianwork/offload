@@ -66,6 +66,7 @@ usage:
                                 discover model IDs to pass to -m for a single run
   offload default [profile]     show or set the saved default profile
   offload default --caller ID [profile|--clear]
+  offload default --caller ID --json | --pool PROFILE [PROFILE ...]
                                 show, set or clear (--clear) the profile new runs with --caller ID use
                                 (a routing convenience, not authentication or access control)
   offload disable / enable [--json]
@@ -185,10 +186,23 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func cmdRunSaved(args []string, stdin io.Reader, stdout, stderr io.Writer, parent *history.Record) int {
+	var route candidateRoute
+	for {
+		route.retry = false
+		code := runAttempt(args, stdin, stdout, stderr, parent, &route)
+		if !route.retry {
+			return code
+		}
+		stdin = strings.NewReader(route.task)
+	}
+}
+
+func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent *history.Record, route *candidateRoute) int {
 	started := time.Now()
 	fs := flag.NewFlagSet("offload", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage); fs.PrintDefaults() }
+	prefer := fs.String("prefer", "", "start with this caller candidate, retaining quota fallback")
 	profile := fs.String("p", "", "profile name or alias (default: $OFFLOAD_PROFILE, then the --caller default, then config default)")
 	model := fs.String("m", "", "override the profile's model")
 	effort := fs.String("effort", "", "override the profile's reasoning effort for this run")
@@ -259,6 +273,9 @@ func cmdRunSaved(args []string, stdin io.Reader, stdout, stderr io.Writer, paren
 		if capture != nil {
 			capture.End(transcript.EndInfo{Status: rec.Status, ExitCode: rec.ExitCode, ErrorKind: rec.ErrorKind, StopReason: rec.StopReason,
 				TerminationClass: rec.TerminationClass(), Session: rec.Session})
+		}
+		if route.retry {
+			return printRun(rec, logPath, false, io.Discard, stderr)
 		}
 		return printRun(rec, logPath, *jsonOutput, stdout, stderr)
 	}
@@ -361,7 +378,29 @@ func cmdRunSaved(args []string, stdin io.Reader, stdout, stderr io.Writer, paren
 	if selected == "" && os.Getenv("OFFLOAD_PROFILE") == "" && caller.set {
 		if mapped, ok := cfg.DefaultFor(caller.value); ok {
 			selected, callerMapped = mapped, caller.value
+			if *resume == "" && parent == nil && *model == "" && *eventsFile == "" && th == nil {
+				selected, err = route.next(cfg, caller.value, *prefer)
+				if err != nil {
+					return failRun(err)
+				}
+				if *timeout > 0 && route.initialized {
+					if route.deadline.IsZero() {
+						route.deadline = started.Add(*timeout)
+					} else {
+						*timeout = time.Until(route.deadline)
+						if *timeout <= 0 {
+							return failRun(context.DeadlineExceeded)
+						}
+					}
+				}
+			}
 		}
+	}
+	if route.initialized && callerMapped == "" {
+		return failRun(errors.New("caller defaults removed during retry"))
+	}
+	if *prefer != "" && !route.initialized {
+		return failRun(errors.New("--prefer requires a new caller-default run without profile, model, thread or events overrides"))
 	}
 	selected = firstNonEmpty(selected, firstNonEmpty(os.Getenv("OFFLOAD_PROFILE"), cfg.EffectiveDefault()))
 	name, prof, err := cfg.ResolveForRun(selected)
@@ -559,6 +598,11 @@ func cmdRunSaved(args []string, stdin io.Reader, stdout, stderr io.Writer, paren
 	}
 	if effectiveIdle, err := time.ParseDuration(rec.IdleTimeout); err == nil {
 		o.IdleTimeout = &effectiveIdle
+	}
+	if rec.ErrorKind == "quota_exhausted" && rec.Turns == 0 && rec.Cleanup == "" &&
+		ctx.Err() == nil && len(route.remaining) > 0 && (route.deadline.IsZero() || time.Now().Before(route.deadline)) {
+		route.task, route.retry = task, true
+		fmt.Fprintf(stderr, "[offload] quota exhausted on %s; trying caller candidate %s\n", name, route.remaining[0])
 	}
 	rec.ResumeSettings = savedResumeSettings(o)
 	if parent != nil {
@@ -837,7 +881,7 @@ func cmdProfiles(stdout, stderr io.Writer) int {
 	return 0
 }
 
-const defaultUsage = "usage: offload default [profile] | offload default --caller <caller> [profile|--clear]"
+const defaultUsage = "usage: offload default [profile] | offload default --caller <caller> [profile|--clear|--json|--pool PROFILE ...]"
 
 func cmdDefault(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "--caller" || args[0] == "-caller") {
@@ -864,14 +908,19 @@ func cmdDefault(args []string, stdout, stderr io.Writer) int {
 // the caller follows the global default. Showing, and the output after setting or clearing, is the
 // mapped profile, or the global default when the caller has none.
 func cmdCallerDefault(args []string, stdout, stderr io.Writer) int {
-	if len(args) < 1 || len(args) > 2 {
+	pool := len(args) >= 3 && args[1] == "--pool"
+	if len(args) < 1 || (len(args) > 2 && !pool) {
 		return fail(stderr, errors.New(defaultUsage))
 	}
 	caller, err := config.NormalizeCallerDefaultKey(args[0])
 	if err != nil {
 		return fail(stderr, err)
 	}
-	if len(args) == 2 {
+	if pool {
+		if err := config.SetCandidates(config.Path(), caller, args[2:]); err != nil {
+			return fail(stderr, err)
+		}
+	} else if len(args) == 2 && args[1] != "--json" {
 		if args[1] == "--clear" || args[1] == "-clear" {
 			err = config.ClearCallerDefault(config.Path(), caller)
 		} else {
@@ -885,8 +934,11 @@ func cmdCallerDefault(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	if name, ok := cfg.CallerDefaults[caller]; ok {
-		fmt.Fprintln(stdout, name)
+	if len(args) == 2 && args[1] == "--json" {
+		return printCandidates(caller, stdout, stderr)
+	}
+	if _, ok := cfg.CallerDefaults[caller]; ok {
+		fmt.Fprintln(stdout, strings.Join(cfg.Candidates(caller), "\n"))
 		return 0
 	}
 	fmt.Fprintln(stdout, cfg.Default)

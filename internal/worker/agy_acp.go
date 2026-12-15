@@ -211,6 +211,12 @@ func (p *agyACP) request(method string, params any, result any) error {
 				Message string
 			}
 			_ = json.Unmarshal(msg.Error, &rpcErr)
+			if method == "session/prompt" && (quotaMessage.MatchString(strings.TrimSpace(rpcErr.Message)) || quotaNotice.MatchString(strings.TrimSpace(rpcErr.Message)) || providerErrorKind(msg.Error) == "quota_exhausted") {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				p.s.Result = &claudeResult{IsError: true, ErrorKind: "quota_exhausted", Errors: []string{config.SanitizeReason(rpcErr.Message)}, SessionID: p.s.Session, NumTurns: p.s.ToolCalls}
+				return errors.New("Antigravity quota exhausted")
+			}
 			if rpcErr.Code == -32000 {
 				return errors.New("Antigravity ACP authentication required; please sign in with agy acp --login")
 			}
@@ -368,7 +374,11 @@ func (p *agyACP) run(o Opts, prompt string) error {
 	defer p.mu.Unlock()
 	report := strings.TrimSpace(p.report.String())
 	result := &claudeResult{Result: report, SessionID: id, NumTurns: p.s.ToolCalls}
-	if turn.StopReason != "end_turn" {
+	if quotaNotice.MatchString(report) || turn.StopReason == "quota_exhausted" {
+		result.IsError = true
+		result.ErrorKind = "quota_exhausted"
+		result.Errors = []string{firstNonEmpty(report, "quota exhausted")}
+	} else if turn.StopReason != "end_turn" {
 		result.IsError = true
 		result.Errors = []string{"Antigravity ACP stopped before completing the prompt (" + firstNonEmpty(turn.StopReason, "unknown reason") + ")"}
 	} else if report == "" {

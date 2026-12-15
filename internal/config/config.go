@@ -50,7 +50,8 @@ type Config struct {
 	// CallerDefaults maps a --caller ID to the profile its new runs use when neither -p nor
 	// OFFLOAD_PROFILE is set. Values are canonical profile names. It selects a profile; it is not
 	// authentication or access control.
-	CallerDefaults map[string]string `json:"caller_defaults,omitempty"`
+	CallerFallbacks map[string][]string `json:"caller_fallbacks,omitempty"`
+	CallerDefaults  map[string]string   `json:"caller_defaults,omitempty"`
 }
 
 // Gateway kinds accepted in Profile.Endpoint.
