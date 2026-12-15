@@ -3,6 +3,7 @@ import Foundation
 // MARK: - `offload profiles --json`
 
 struct ProfileEntry: Codable, Equatable, Identifiable {
+    var quota: ProfileQuota? = nil
     var useFor: String? = nil
     var codexAccount: String? = nil
     var name: String
@@ -433,7 +434,9 @@ extension ProfileDraft {
     static func sync(draft: ProfileDraft, stored: ProfileEntry?) -> DraftSync {
         guard let original = draft.original else { return .none }
         guard let stored else { return draft.isDirty ? .keepEdits : .removed }
-        if stored == original { return .none }
+        var comparable = stored
+        comparable.quota = original.quota
+        if comparable == original { return .none }
         return draft.isDirty ? .keepEdits : .reload(stored)
     }
 }
@@ -443,7 +446,9 @@ enum ProfilePresentation {
     static func pickerTitle(_ p: ProfileEntry) -> String {
         let base = p.model.isEmpty ? p.name : "\(p.name) — \(p.model)"
         if p.isDisabled { return "\(base) (disabled)" }
-        return p.isUnavailable ? "\(base) (unavailable)" : base
+        if p.isUnavailable { return "\(base) (unavailable)" }
+        if let quota = p.quota { return "\(base) · \(quota.summary)" }
+        return base
     }
     static func retestTitle(testing: Bool) -> String { testing ? "Testing…" : "Re-test" }
     static func testing(_ running: Bool) -> String? { running ? "Testing profile…" : nil }

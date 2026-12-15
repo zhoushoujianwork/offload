@@ -64,3 +64,20 @@ func TestProviderErrorRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotaNotice(t *testing.T) {
+	for _, msg := range []string{
+		"⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h46m49s.",
+		"⚠️ 12-hour alternative usage limit reached. Switch to Other models or wait for your limit to reset. Resets in 2h.",
+		"⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h7m2s.",
+	} {
+		if !quotaNotice.MatchString(msg) {
+			t.Error(msg)
+		}
+	}
+	for _, msg := range []string{"Docs mention usage limit reached.", "Test passed: 5-hour third-party usage limit reached.", "Quota reached. This is an example."} {
+		if quotaNotice.MatchString(msg) {
+			t.Error(msg)
+		}
+	}
+}

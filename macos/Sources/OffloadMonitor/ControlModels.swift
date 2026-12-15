@@ -19,6 +19,8 @@ final class ProfilesModel: ObservableObject {
     @Published private(set) var accountLoginRunning = false
     private var accountLoginProcess: Process?
     private let cli: OffloadCLI?
+    @Published private(set) var refreshingQuota = false
+    private var lastQuotaCheck: Date?
     private var lastLoad: Date?
     private var poller: Task<Void, Never>?
     private var batchTask: Task<Void, Never>?
@@ -84,7 +86,32 @@ final class ProfilesModel: ObservableObject {
     /// Reload first, then test only overdue unavailable profiles. Owned by AppState, not Settings.
     func pollRecovery() async {
         guard await reload(), !Task.isCancelled else { return }
+        await refreshQuota(automatic: true)
         await testUnavailable(automatic: true)
+    }
+
+    // Same native login for all AGY profiles. The CLI shares its cache with
+    // caller selection, and invalidates it as soon as a window resets.
+    func refreshQuota(automatic: Bool = false) async {
+        guard let cli, !checksBlocked(), !refreshingQuota, !Task.isCancelled else { return }
+        let entries = snapshot?.profiles.filter { $0.backend == "agy" && !$0.isDisabled } ?? []
+        guard !entries.isEmpty else { return }
+        if automatic, let previous = lastQuotaCheck {
+            let stale = entries.contains { $0.quota?.status == "stale" }
+            if now().timeIntervalSince(previous) < (stale ? 30 : 300) { return }
+        }
+        refreshingQuota = true
+        defer { refreshingQuota = false }
+        lastQuotaCheck = now()
+        do {
+            // Re-read after completion so concurrent profile edits are never replaced.
+            _ = try await cli.run(["profiles", "--json", automatic ? "--sync-quota" : "--refresh-quota"], commandTimeout: 20)
+            if !Task.isCancelled { _ = await reload() }
+        } catch is CancellationError {
+            return
+        } catch {
+            if !automatic { actionError = message(error) }
+        }
     }
 
     func stopPolling() {
@@ -117,7 +144,7 @@ final class ProfilesModel: ObservableObject {
         }
         guard cli != nil, !busy, !batchRunning, !Task.isCancelled else { return }
         let names = (snapshot?.profiles ?? []).filter { entry in
-            guard entry.isUnavailable else { return false }
+            guard entry.isUnavailable, entry.quota?.status != "exhausted" else { return false }
             guard automatic else { return true }
             let previous = lastAttempt[entry.name] ?? entry.unavailableDate
             guard let previous else { return true }

@@ -22,6 +22,7 @@ import (
 	"github.com/zhoushoujianwork/offload/internal/config"
 	"github.com/zhoushoujianwork/offload/internal/history"
 	"github.com/zhoushoujianwork/offload/internal/live"
+	"github.com/zhoushoujianwork/offload/internal/quota"
 	"github.com/zhoushoujianwork/offload/internal/runcontrol"
 	"github.com/zhoushoujianwork/offload/internal/runevents"
 	"github.com/zhoushoujianwork/offload/internal/slots"
@@ -62,6 +63,7 @@ usage:
                                 run tasks later or repeatedly (offload schedule help)
   offload profiles [--json]     list profiles (* = the one a run would use)
   offload profile save --json   create or edit a profile from a JSON request on stdin
+  offload profiles --json --refresh-quota   refresh native AGY subscription usage
   offload profile models <profile> [--json]
                                 discover model IDs to pass to -m for a single run
   offload default [profile]     show or set the saved default profile
@@ -285,6 +287,10 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		rec.Session, rec.ThreadStart = "", ""
 		code := 2
 		rec.ErrorKind = worker.ErrorKind(err)
+		if errors.Is(err, errExhausted) {
+			rec.ErrorKind = "quota_exhausted"
+			code = 1
+		}
 		rec.ExitCode, rec.Error, rec.Result = &code, err.Error(), err.Error()
 		elapsed := time.Since(started).Milliseconds()
 		rec.ElapsedMs = &elapsed
@@ -379,18 +385,23 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		if mapped, ok := cfg.DefaultFor(caller.value); ok {
 			selected, callerMapped = mapped, caller.value
 			if *resume == "" && parent == nil && *model == "" && *eventsFile == "" && th == nil {
-				selected, err = route.next(cfg, caller.value, *prefer)
+				lookup := context.Background()
+				if *timeout > 0 {
+					var stop context.CancelFunc
+					lookup, stop = context.WithDeadline(lookup, started.Add(*timeout))
+					defer stop()
+				}
+				selected, err = route.next(lookup, cfg, caller.value, *prefer)
 				if err != nil {
 					return failRun(err)
 				}
 				if *timeout > 0 && route.initialized {
 					if route.deadline.IsZero() {
 						route.deadline = started.Add(*timeout)
-					} else {
-						*timeout = time.Until(route.deadline)
-						if *timeout <= 0 {
-							return failRun(context.DeadlineExceeded)
-						}
+					}
+					*timeout = time.Until(route.deadline)
+					if *timeout <= 0 {
+						return failRun(context.DeadlineExceeded)
 					}
 				}
 			}
@@ -598,6 +609,25 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	}
 	if effectiveIdle, err := time.ParseDuration(rec.IdleTimeout); err == nil {
 		o.IdleTimeout = &effectiveIdle
+	}
+	if rec.ErrorKind == "quota_exhausted" && rec.Backend == "agy" && ctx.Err() == nil {
+		refreshCtx := ctx
+		if *timeout > 0 {
+			var stop context.CancelFunc
+			refreshCtx, stop = context.WithDeadline(ctx, started.Add(*timeout))
+			defer stop()
+		}
+		data := quota.Refresh(refreshCtx, true)
+		route.filter(cfg, data)
+		if len(route.remaining) == 0 {
+			q := data.For(rec.Model, time.Now())
+			if q.RetryAt != nil && (route.earliest == nil || q.RetryAt.Before(*route.earliest)) {
+				route.earliest = q.RetryAt
+			}
+			if route.earliest != nil {
+				rec.Error += "; earliest known reset " + route.earliest.Local().Format(time.RFC3339)
+			}
+		}
 	}
 	if rec.ErrorKind == "quota_exhausted" && rec.Turns == 0 && rec.Cleanup == "" &&
 		ctx.Err() == nil && len(route.remaining) > 0 && (route.deadline.IsZero() || time.Now().Before(route.deadline)) {

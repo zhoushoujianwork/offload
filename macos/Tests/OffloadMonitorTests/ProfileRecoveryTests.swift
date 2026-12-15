@@ -52,6 +52,35 @@ final class ProfileRecoveryTests: XCTestCase {
         XCTFail("Fixture did not reach expected state")
     }
 
+    func testQuotaRefreshScheduleAndDraft() async throws {
+        var clock = epoch
+        var initial = try snapshot([("shared", true, nil)])
+        initial.profiles[0].backend = "agy"
+        let original = initial.profiles[0]
+        initial.profiles[0].quota = ProfileQuota(status: "exhausted", group: "Dynamic group",
+            updatedAt: "2026-01-01T12:00:00Z", remainingFraction: 0,
+            buckets: [.init(id: "x", window: "season", remainingFraction: 0, resetTime: "2099-01-01T12:00:00Z")])
+        var draft = ProfileDraft(editing: original)
+        draft.model = "unsaved"
+        XCTAssertEqual(ProfileDraft.sync(draft: draft, stored: initial.profiles[0]), .none)
+        let fake = try fake(initial)
+        let model = ProfilesModel(cli: fake.cli, autoLoad: false, now: { clock })
+        await model.pollRecovery()
+        XCTAssertEqual(model.snapshot?.entry("shared")?.quota?.summary, "Quota exhausted")
+        XCTAssertEqual(model.snapshot?.entry("shared")?.quota?.buckets?.first?.window, "season")
+        clock = clock.addingTimeInterval(299)
+        await model.pollRecovery()
+        XCTAssertEqual(fake.argv.filter { $0.hasSuffix("--sync-quota") }.count, 1)
+        clock = clock.addingTimeInterval(1)
+        await model.pollRecovery()
+        XCTAssertEqual(fake.argv.filter { $0.hasSuffix("--sync-quota") }.count, 2)
+        await model.refreshQuota()
+        model.checksBlocked = { true }
+        await model.refreshQuota()
+        XCTAssertEqual(fake.argv.filter { $0.hasSuffix("--refresh-quota") }.count, 1)
+        XCTAssertFalse(fake.argv.contains { $0.hasPrefix("profile test") })
+    }
+
     func testAutomaticOnlyOverdueUnavailableAndLocalAttemptThrottle() async throws {
         var clock = epoch
         let old = epoch.addingTimeInterval(-1801)

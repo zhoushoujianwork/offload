@@ -94,4 +94,7 @@ func terminalProviderKind(line []byte, previous string, messages ...string) stri
 
 // Provider errors can carry details. Successful ACP messages must match the full notice.
 var quotaMessage = regexp.MustCompile(`(?i)^(?:(?:individual|monthly|daily|model|user) )?(?:quota (?:reached|exceeded|exhausted)|insufficient_quota|usage limit reached|you have exceeded your current quota)(?:[.!:]|$)`)
-var quotaNotice = regexp.MustCompile(`(?i)^(?:⚠️?\s*)?(?:individual |monthly |daily |model |user )?quota (?:reached|exceeded|exhausted)[.!]?(?:\s+please upgrade your subscription to increase your limits\.)?(?:\s+resets in [0-9dhms .]+)?$`)
+var quotaNotice = regexp.MustCompile(`(?i)^(?:⚠️?\s*)?(?:` +
+	`(?:individual |monthly |daily |model |user )?quota (?:reached|exceeded|exhausted)[.!]?(?:\s+please upgrade your subscription to increase your limits\.)?|` +
+	`(?:[0-9]+[- ][a-z]+ |daily |weekly |monthly )(?:[a-z0-9-]+ ){0,5}usage limit (?:reached|exceeded|exhausted)[.!](?:\s+switch to [^\r\n]+ models or wait for your limit to reset\.)?` +
+	`)(?:\s+resets in [0-9dhms .]+)?$`)

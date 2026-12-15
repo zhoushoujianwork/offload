@@ -512,10 +512,15 @@ struct ProfilesSettingsView: View {
     private var availability: some View {
         if let e = snap?.entry(selection) {
             HStack(spacing: 6) {
-                Label(ProfilePresentation.testing(profiles.testing.contains(e.name)) ?? (e.isDisabled ? "Disabled" : (e.isUnavailable ? "Unavailable" : "Available")),
-                      systemImage: e.isDisabled ? "pause.circle" : (e.isUnavailable ? "exclamationmark.triangle.fill" : "checkmark.circle"))
-                    .foregroundStyle(e.isUnavailable ? .orange : .secondary).font(.system(size: 11)).lineLimit(1)
-                    .help(e.isUnavailable ? e.unavailableDetail : "")
+                if e.backend == "agy", !e.isDisabled {
+                    QuotaButton(entry: e, profiles: profiles)
+                }
+                if e.backend != "agy" || e.isDisabled || e.isUnavailable {
+                    Label(ProfilePresentation.testing(profiles.testing.contains(e.name)) ?? (e.isDisabled ? "Disabled" : (e.isUnavailable ? "Unavailable" : "Available")),
+                          systemImage: e.isDisabled ? "pause.circle" : (e.isUnavailable ? "exclamationmark.triangle.fill" : "checkmark.circle"))
+                        .foregroundStyle(e.isUnavailable ? .orange : .secondary).font(.system(size: 11)).lineLimit(1)
+                        .help(e.isUnavailable ? e.unavailableDetail : "")
+                }
                 Spacer()
                 if profiles.testing.contains(e.name) { ProgressView().controlSize(.small) }
                 Button(profiles.testing.contains(e.name) ? "Testing…" : "Check profile") { retest(e.name) }

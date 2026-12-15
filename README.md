@@ -114,8 +114,29 @@ Without a preference the primary goes first. On an explicit quota error before a
 tool call, Offload tries each remaining available candidate once in configured order
 within the original timeout. Each attempt gets its own history entry. Only the final
 result goes to stdout. Exhaustion returns a nonzero exit and `quota_exhausted`.
-A terminal AGY quota warning counts even when ACP ends normally. There is no live
-balance estimate. A new invocation can try a replenished pool again.
+A terminal AGY quota warning counts even when ACP ends normally, including a
+third-party usage limit. A new invocation can try a replenished pool again.
+
+### Subscription usage
+
+For an AGY profile, click the quota badge in Settings → Profiles to see the
+group, remaining percentage and local reset time for each window, the last
+update, and a Refresh button. The running app refreshes every five minutes.
+Switching Offload off suspends queries. These reads use `agy usage --json` and
+the ACP model catalog, without sending a model prompt.
+
+* `offload profiles --json` reads the cache. Append `--refresh-quota` to force a refresh.
+* `offload default --caller codex --json` refreshes if needed. Each AGY candidate
+  exposes `quota.status`, `group`, `buckets`, `updated_at` and, when known,
+  `remaining_fraction` (the minimum across windows) and `retry_at` (the latest
+  reset among exhausted windows). Agents prefer more quota among suitable models.
+* Fresh zeros exclude candidates from unpinned caller runs, even with `--prefer`.
+  If all are exhausted the command exits 1 before sending a prompt and reports
+  the earliest known recovery. Runtime quota errors also trigger a refresh.
+* Unmapped or ambiguous models show unknown. Stale data never blocks a run.
+  Profiles use the local AGY login and share one private cache at
+  `$XDG_CONFIG_HOME/offload/agy-quota.json` (default `~/.config/offload/`).
+  Refresh after changing the native login.
 
 Explicit `-p`, `-m`, `OFFLOAD_PROFILE`, resumes, named threads and exclusive events
 files pin a single attempt. After tool use, inspect partial work before continuing.
