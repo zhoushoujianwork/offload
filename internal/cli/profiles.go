@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,31 +10,34 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/zhoushoujianwork/offload/internal/config"
+	"github.com/zhoushoujianwork/offload/internal/quota"
 )
 
 const (
 	profilesSchemaVersion = 1
 	maxProfileRequest     = 64 << 10
-	profilesUsage         = "usage: offload profiles [--json]"
+	profilesUsage         = "usage: offload profiles [--json [--refresh-quota|--sync-quota]]"
 	profileSaveUsage      = "usage: offload profile save --json   (JSON request on stdin)"
 )
 
 // profileEntry is one profile in the machine-readable list. It never carries token or token_cmd.
 type profileEntry struct {
-	Disabled        bool   `json:"disabled"`
-	UseFor          string `json:"use_for"`
-	CodexAccount    string `json:"codex_account"`
-	Name            string `json:"name"`
-	Backend         string `json:"backend"`
-	BaseURL         string `json:"base_url"`
-	BaseURLRedacted bool   `json:"base_url_redacted"`
-	Model           string `json:"model"`
-	Endpoint        string `json:"endpoint"`
-	ReasoningEffort string `json:"reasoning_effort"`
-	ServiceTier     string `json:"service_tier"`
-	AuthMode        string `json:"auth_mode"`
+	Quota           *quota.Info `json:"quota,omitempty"`
+	Disabled        bool        `json:"disabled"`
+	UseFor          string      `json:"use_for"`
+	CodexAccount    string      `json:"codex_account"`
+	Name            string      `json:"name"`
+	Backend         string      `json:"backend"`
+	BaseURL         string      `json:"base_url"`
+	BaseURLRedacted bool        `json:"base_url_redacted"`
+	Model           string      `json:"model"`
+	Endpoint        string      `json:"endpoint"`
+	ReasoningEffort string      `json:"reasoning_effort"`
+	ServiceTier     string      `json:"service_tier"`
+	AuthMode        string      `json:"auth_mode"`
 	// ToolRestrictions reports whether -allowed-tools, -disallowed-tools and -tools-disabled are
 	// enforced by this profile's backend.
 	ToolRestrictions bool `json:"tool_restrictions"`
@@ -140,7 +144,26 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 	} else {
 		snap.Warnings = append(snap.Warnings, "The configured default profile is missing or not usable.")
 	}
+	snap.attachQuota(quota.Cached())
 	return snap, nil
+}
+
+func (s *profileSnapshot) attachQuota(data quota.Snapshot) {
+	for i, p := range s.Profiles {
+		if p.Backend == "agy" {
+			q := data.For(p.Model, time.Now())
+			s.Profiles[i].Quota = &q
+		}
+	}
+}
+
+func (s *profileSnapshot) refreshQuota(force bool) {
+	for _, p := range s.Profiles {
+		if p.Backend == "agy" && !p.Disabled {
+			s.attachQuota(quota.Refresh(context.Background(), force))
+			return
+		}
+	}
 }
 
 func writeSnapshot(stdout, stderr io.Writer, snap profileSnapshot) int {
@@ -166,10 +189,13 @@ func cmdProfilesArgs(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 0:
 		return cmdProfiles(stdout, stderr)
-	case len(args) == 1 && args[0] == "--json":
+	case (len(args) == 1 || len(args) == 2 && (args[1] == "--refresh-quota" || args[1] == "--sync-quota")) && args[0] == "--json":
 		snap, err := buildProfileSnapshot(config.Path())
 		if err != nil {
 			return fail(stderr, err)
+		}
+		if len(args) == 2 {
+			snap.refreshQuota(args[1] == "--refresh-quota")
 		}
 		return writeSnapshot(stdout, stderr, snap)
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zhoushoujianwork/offload/internal/config"
+	"github.com/zhoushoujianwork/offload/internal/quota"
 )
 
 // Each attempt owns its run ID, transcript and admission slot. Retain only
@@ -18,12 +20,14 @@ type candidateRoute struct {
 	task               string
 	remaining          []string
 	deadline           time.Time
+	exhausted          bool
+	earliest           *time.Time
 }
 
-func (r *candidateRoute) next(cfg *config.Config, caller, prefer string) (string, error) {
+func (r *candidateRoute) next(ctx context.Context, cfg *config.Config, caller, prefer string) (string, error) {
 	names := cfg.Candidates(caller)
 	if !r.initialized {
-		if len(names) == 1 && prefer == "" {
+		if len(names) == 1 && prefer == "" && cfg.Profiles[names[0]].BackendName() != "agy" {
 			return names[0], nil
 		}
 		for _, ref := range names {
@@ -43,6 +47,15 @@ func (r *candidateRoute) next(cfg *config.Config, caller, prefer string) (string
 			r.remaining = append([]string{prefer}, slices.Delete(r.remaining, i, i+1)...)
 		}
 		r.initialized = true
+		for _, name := range r.remaining {
+			if cfg.Profiles[name].BackendName() == "agy" {
+				r.filter(cfg, quota.Refresh(ctx, false))
+				break
+			}
+		}
+	}
+	if len(r.remaining) == 0 && r.exhausted {
+		return "", r.quotaError()
 	}
 	if len(r.remaining) == 0 {
 		return "", errors.New("no available caller candidates")
@@ -54,6 +67,34 @@ func (r *candidateRoute) next(cfg *config.Config, caller, prefer string) (string
 		return "", errors.New("caller candidates changed during selection")
 	}
 	return name, nil
+}
+
+var errExhausted = errors.New("all available caller candidates have exhausted their quota")
+
+func (r *candidateRoute) quotaError() error {
+	if r.earliest != nil {
+		return fmt.Errorf("%w; earliest known reset %s", errExhausted, r.earliest.Local().Format(time.RFC3339))
+	}
+	return errExhausted
+}
+
+func (r *candidateRoute) filter(cfg *config.Config, data quota.Snapshot) {
+	now := time.Now()
+	r.remaining = slices.DeleteFunc(r.remaining, func(name string) bool {
+		p := cfg.Profiles[name]
+		if p.BackendName() != "agy" {
+			return false
+		}
+		q := data.For(p.Model, now)
+		if q.Status != "exhausted" {
+			return false
+		}
+		r.exhausted = true
+		if q.RetryAt != nil && (r.earliest == nil || q.RetryAt.Before(*r.earliest)) {
+			r.earliest = q.RetryAt
+		}
+		return true
+	})
 }
 
 func printCandidates(caller string, out, stderr io.Writer) int {
@@ -72,6 +113,13 @@ func printCandidates(caller string, out, stderr io.Writer) int {
 				entries = append(entries, entry)
 				break
 			}
+		}
+	}
+	subset := profileSnapshot{Profiles: entries}
+	subset.refreshQuota(false)
+	for i, p := range entries {
+		if p.Quota != nil && p.Quota.Status == "exhausted" {
+			entries[i].Available = false
 		}
 	}
 	err = json.NewEncoder(out).Encode(struct {

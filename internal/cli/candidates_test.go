@@ -17,6 +17,12 @@ func TestQuotaCandidates(t *testing.T) {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("OFFLOAD_PROFILE", "")
 	const script = `#!/bin/sh
+if [ "$1" = usage ]; then
+ if [ "$HAS_QUOTA" = 1 ]; then
+ echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","model_ids":["a","b"],"buckets":[{"id":"c","window":"day","remaining_fraction":0,"reset_time":"2099-01-01T12:02:03Z"}]},{"name":"H","model_ids":["free"],"buckets":[{"id":"d","window":"rolling","remaining_fraction":0.4,"reset_time":"2099-01-01T12:02:03Z"}]}]}}}'
+ fi
+ exit 0
+fi
 read -r frame
 echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
 read -r frame
@@ -24,6 +30,7 @@ echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[{"id":"
 read -r frame
 case "$frame" in
  *'"value":"free"'*) report="complete";;
+ *'"value":"third"'*) report="⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h46m49s.";;
  *'"value":"rpc"'*) rpc=1;;
  *'"value":"tool"'*) tool=1;;
  *'"value":"ordinary"'*) report="Docs mention Individual quota reached.";;
@@ -41,7 +48,7 @@ echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
 		t.Fatal(err)
 	}
 	profiles := map[string]config.Profile{}
-	for _, name := range []string{"a", "b", "free", "rpc", "tool", "ordinary", "bad"} {
+	for _, name := range []string{"a", "b", "free", "rpc", "tool", "ordinary", "bad", "third"} {
 		profiles[name] = config.Profile{Backend: "agy", Model: name}
 	}
 	data, _ := json.Marshal(config.Config{Profiles: profiles, Default: "a"})
@@ -83,6 +90,9 @@ echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
 	check("a", false, "-m", "a")
 	set("a", "b")
 	check("b", false)
+	set("third", "free")
+	check("third", false, "-p", "third")
+	check("free", true)
 	set("rpc", "free")
 	check("free", true)
 	set("bad", "free")
@@ -91,6 +101,26 @@ echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
 	check("ordinary", true)
 	set("tool", "free")
 	check("tool", false, "-w")
+	t.Setenv("HAS_QUOTA", "1")
+	set("a", "b", "free")
+	if code, out, e := runCLI("profiles", "--json", "--refresh-quota"); code != 0 || !strings.Contains(out, `"status":"exhausted"`) {
+		t.Fatal(code, out, e)
+	}
+	if code, out, e := runCLI("default", "--caller", "codex", "--json"); code != 0 || strings.Count(out, `"available":false`) != 2 || !strings.Contains(out, `"remaining_fraction":0.4`) {
+		t.Fatal(code, out, e)
+	}
+	before, _ := history.Read(history.Path())
+	check("free", true, "--prefer", "a")
+	after, _ := history.Read(history.Path())
+	if len(after) != len(before)+1 {
+		t.Fatal("launched exhausted candidates")
+	}
+	set("a", "b")
+	code, out, e := runCLI("--caller", "codex", "-json", "-d", work, "task")
+	var blocked history.Record
+	if code != 1 || json.Unmarshal([]byte(out), &blocked) != nil || blocked.ErrorKind != "quota_exhausted" || blocked.Session != "" || !strings.Contains(blocked.Error, "earliest known reset 2099-") {
+		t.Fatal(code, out, e)
+	}
 	if code, _, _ := runCLI("default", "--caller", "codex", "--clear"); code != 0 {
 		t.Fatal("clear")
 	}
