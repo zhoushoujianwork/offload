@@ -306,6 +306,21 @@ final class AccountCenterTests: XCTestCase {
         XCTAssertEqual(model.notice, "已取消登录。")
     }
 
+    @MainActor func testIndependentAccountPolling() async throws {
+        let (dir, cli, log) = try makeFakeAccountsCLI(listJSON: #"{"accounts":[]}"#)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = ProfilesModel(cli: cli, autoLoad: false)
+        defer { model.stopPolling() }
+        model.startAccountPolling()
+        model.startAccountPolling()
+        for _ in 0..<100 {
+            if let calls = try? String(contentsOf: log, encoding: .utf8), !calls.isEmpty { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let calls = try String(contentsOf: log, encoding: .utf8)
+        XCTAssertEqual(calls.split(separator: "\n").filter { $0.hasPrefix("accounts ") }, ["accounts sync --json"])
+    }
+
     // MARK: - Offscreen layout & light/dark rendering
 
     @MainActor func testAccountCenterAndSettingsOffscreenLightDarkLayout() throws {

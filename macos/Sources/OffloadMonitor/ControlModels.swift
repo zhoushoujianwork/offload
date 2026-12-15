@@ -21,7 +21,7 @@ final class ProfilesModel: ObservableObject {
     private let cli: OffloadCLI?
     @Published private(set) var refreshingQuota = false
     private var lastQuotaCheck: Date?
-    private var lastAccountCheck: Date?
+    private var accountPoller: Task<Void, Never>?
     private var lastLoad: Date?
     private var poller: Task<Void, Never>?
     private var batchTask: Task<Void, Never>?
@@ -55,7 +55,7 @@ final class ProfilesModel: ObservableObject {
         if autoLoad && cli != nil { startPolling(every: refreshInterval) }
     }
 
-    deinit { poller?.cancel(); batchTask?.cancel(); testControl?.cancel() }
+    deinit { poller?.cancel(); accountPoller?.cancel(); batchTask?.cancel(); testControl?.cancel() }
 
     /// Headless layout tests: shows the given state and never runs a command.
     init(testingSnapshot: ProfilesSnapshot?, error: String? = nil) {
@@ -79,7 +79,6 @@ final class ProfilesModel: ObservableObject {
             while !Task.isCancelled {
                 guard self != nil else { return }
                 await self?.pollRecovery()
-                await self?.syncManagedAccounts()
                 try? await Task.sleep(nanoseconds: UInt64(max(0.05, interval) * 1_000_000_000))
             }
         }
@@ -93,10 +92,19 @@ final class ProfilesModel: ObservableObject {
     }
 
     // Login is strictly user initiated. This timer asks the CLI for silent checks only.
-    func syncManagedAccounts() async {
+    func startAccountPolling() {
+        guard accountPoller == nil, cli != nil else { return }
+        accountPoller = Task { [weak self] in
+            while !Task.isCancelled {
+                guard self != nil else { return }
+                await self?.syncManagedAccounts()
+                do { try await Task.sleep(nanoseconds: 300_000_000_000) } catch { return }
+            }
+        }
+    }
+
+    private func syncManagedAccounts() async {
         guard let cli, !checksBlocked(), !Task.isCancelled, !accountLoginRunning else { return }
-        if let lastAccountCheck, now().timeIntervalSince(lastAccountCheck) < 300 { return }
-        lastAccountCheck = now()
         do {
             _ = try await cli.run(["accounts", "sync", "--json"], commandTimeout: 40)
             if !Task.isCancelled { _ = await reload() }
@@ -142,6 +150,7 @@ final class ProfilesModel: ObservableObject {
 
     func stopPolling() {
         poller?.cancel(); poller = nil
+        accountPoller?.cancel(); accountPoller = nil
         cancelTests()
     }
 

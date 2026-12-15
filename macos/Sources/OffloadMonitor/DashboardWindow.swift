@@ -33,6 +33,7 @@ final class AppState {
         accounts.onDidChangeAccounts = { [weak profiles] in profiles?.refresh() }
         // Profile checks are real model calls: none start while Offload is off, and a running batch stops at once.
         profiles.checksBlocked = { [offloadSwitch] in offloadSwitch.isOff }
+        profiles.startAccountPolling()
         offloadSwitch.onDisabled = { [weak profiles] in profiles?.cancelTests() }
         offloadSwitch.onChanged = { [weak profiles] in profiles?.syncChecksPaused() }
         updates.configureLifecycle(blocker: { [weak self] in
