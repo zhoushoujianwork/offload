@@ -85,6 +85,10 @@ supported. This adds no Host policy, message routing or automatic session adopti
 takes them into the running turn, and Claude answers them in a further turn of
 the same process. See the [contract](execution-pkg-detail.md#public-contract).
 
+Claude `NativeProject` supports a caller-owned Bash hook through
+`Request.Native.PreToolUseBashHook`. See the
+[hook contract](execution-pkg-detail.md#caller-owned-native-projects).
+
 The worker drains native output independently of callback latency and retains
 native exit/error evidence. See the [control contract](execution-pkg-detail.md#host-native-controls).
 

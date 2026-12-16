@@ -53,19 +53,29 @@ func (c *claudeTurnInput) start(first []byte, ready func(func(string) error)) {
 	go func() {
 		c.writeLocked(first)
 		c.mu.Unlock()
-		ready(c.add)
+		if ready != nil {
+			ready(c.add)
+		}
 	}()
 }
 
-func (c *claudeTurnInput) writeLocked(line []byte) {
+func (c *claudeTurnInput) writeControl(line []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writeLocked(line)
+}
+
+func (c *claudeTurnInput) writeLocked(line []byte) error {
 	if c.closed {
-		return
+		return ErrTurnClosed
 	}
-	if _, err := c.w.Write(line); err != nil {
+	_, err := c.w.Write(line)
+	if err != nil {
 		// The process is gone or going; the run fails without a result.
 		c.closed = true
 		_ = c.w.Close()
 	}
+	return err
 }
 
 // add holds the message for the turn after the running one.

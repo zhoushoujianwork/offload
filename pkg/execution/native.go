@@ -13,6 +13,8 @@ type NativeControls struct {
 	CodexAppServer                                                  bool
 	// NativeProject enables native instruction and Skill discovery in the selected workspace.
 	NativeProject bool
+	// PreToolUseBashHook is a caller-owned command run before Bash in a Claude NativeProject turn.
+	PreToolUseBashHook *BashPreToolUseHook
 	// SharedWorkspace permits a private caller-owned cwd outside the native state directory.
 	SharedWorkspace bool
 	// HostEnvironment inherits the host process's user environment while keeping
@@ -25,6 +27,14 @@ type NativeControls struct {
 	AllowedTools []string
 	MCPServers   []MCPServer
 	Images       []Image
+}
+
+// BashPreToolUseHook receives the Claude hook event as JSON on stdin. Exit 0
+// with empty output or {} continues normal permission checks. Exit 2 or a
+// PreToolUse JSON deny decision blocks Bash. Other failures block Bash too.
+type BashPreToolUseHook struct {
+	Command string // absolute executable path
+	Args    []string
 }
 
 type MCPServer struct {
@@ -47,6 +57,11 @@ func nativeSnapshot(n *NativeControls) *worker.NativeControls {
 		CallerContext: n.CallerContext, Extraction: n.Extraction, RestrictedReadOnly: n.RestrictedReadOnly,
 		CodexAppServer: n.CodexAppServer, NativeProject: n.NativeProject, SharedWorkspace: n.SharedWorkspace, HostEnvironment: n.HostEnvironment, SkillRoots: append([]string(nil), n.SkillRoots...),
 		AllowedTools: append([]string(nil), n.AllowedTools...)}
+	if hook := n.PreToolUseBashHook; hook != nil {
+		out.PreToolUseBashHook = &worker.BashPreToolUseHook{
+			Command: hook.Command, Args: append([]string(nil), hook.Args...),
+		}
+	}
 	out.StreamEnvironment = make(map[string]string, len(n.StreamEnvironment))
 	for k, v := range n.StreamEnvironment {
 		out.StreamEnvironment[k] = v

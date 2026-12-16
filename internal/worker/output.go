@@ -48,6 +48,7 @@ func parseAll(p eventParser, out []byte) streamSummary {
 // stays bounded however much the worker prints: events are folded into the summary and
 // discarded, and only a capped amount of raw text is kept.
 type activityWriter struct {
+	consumeLine     func([]byte) bool // handles private backend control messages before capture
 	strictCallbacks bool
 	callbackErr     error
 	lineLimit       int
@@ -99,7 +100,7 @@ func (w *activityWriter) Write(p []byte) (int, error) {
 }
 
 func (w *activityWriter) write(p []byte) {
-	if w.lineFilter == nil {
+	if w.lineFilter == nil && w.consumeLine == nil {
 		if room := maxRawKept - len(w.raw); room > 0 {
 			w.raw = append(w.raw, p[:min(room, len(p))]...)
 		}
@@ -165,7 +166,10 @@ func (w *activityWriter) endLine(emit bool) {
 }
 
 func (w *activityWriter) deliverLine(line []byte, emit bool) {
-	if w.lineFilter != nil {
+	if w.consumeLine != nil && w.consumeLine(line) {
+		return
+	}
+	if w.lineFilter != nil || w.consumeLine != nil {
 		w.appendRawLine(line, emit)
 	}
 	if w.parser != nil {
