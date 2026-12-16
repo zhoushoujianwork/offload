@@ -97,9 +97,9 @@ func (c catalog) choose(model, mode string) (string, string) {
 	return best, "candidate"
 }
 
-func changeModel(path, name string, p config.Profile, policy config.ModelPolicy, next string, rollback bool) error {
+func changeModel(path, name string, p config.Profile, policy config.ModelPolicy, next, observed string, rollback bool) error {
 	now := time.Now().UTC()
-	change := config.ModelChange{From: p.Model, To: next, At: now, Rollback: rollback}
+	change := config.ModelChange{ObservedModel: observed, From: p.Model, To: next, At: now, Rollback: rollback}
 	policy.History = append(slices.Clone(policy.History), change)
 	if len(policy.History) > 15 {
 		policy.History = policy.History[len(policy.History)-15:]
@@ -148,8 +148,8 @@ func upgradeOne(ctx context.Context, path, name string, saved *config.Config, p 
 		if err := config.CheckEnabledAt(path); err != nil {
 			return err
 		}
-		if result.OK && candidate.AccountAvailable() {
-			if err := changeModel(path, name, p, policy, next, false); err != nil {
+		if result.OK && candidate.AccountAvailable() && (candidate.BackendName() != "codex" || result.ObservedModel == next) {
+			if err := changeModel(path, name, p, policy, next, result.ObservedModel, false); err != nil {
 				return err
 			}
 			if isThirdPartyClaudeGateway(candidate) {
@@ -200,7 +200,7 @@ func cmdUpgrade(args []string, out, stderr io.Writer) int {
 				if prev == "" {
 					return fail(stderr, errors.New("no previous model"))
 				}
-				err = changeModel(path, name, p, policy, prev, true)
+				err = changeModel(path, name, p, policy, prev, "", true)
 			default:
 				return fail(stderr, usage)
 			}
@@ -281,5 +281,5 @@ func rollbackRejectedModel(path, name string, p config.Profile, kind, msg string
 	if !permission && category != "model not available" && !(kind == "execution" && category == "" && parameter.MatchString(msg)) {
 		return false
 	}
-	return changeModel(path, name, p, policy, prev, true) == nil
+	return changeModel(path, name, p, policy, prev, "", true) == nil
 }

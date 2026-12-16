@@ -24,9 +24,10 @@ var errProfileTestBusy = errors.New("a test for this profile is already running"
 
 // probeOutcome is the result of one minimal real model call.
 type probeOutcome struct {
-	OK        bool
-	ErrorKind string
-	Message   string
+	ObservedModel string
+	OK            bool
+	ErrorKind     string
+	Message       string
 }
 
 // probeProfile is replaced in tests. The default makes one real, minimal model call.
@@ -64,7 +65,7 @@ func probeSelected(ctx context.Context, saved *config.Config, canonical string, 
 		return probeOutcome{ErrorKind: res.ErrorKind, Message: err.Error()}
 	}
 	if res.Status == "ok" {
-		return probeOutcome{OK: true}
+		return probeOutcome{OK: true, ObservedModel: res.ObservedModel}
 	}
 	return probeOutcome{ErrorKind: res.ErrorKind, Message: res.Error}
 }

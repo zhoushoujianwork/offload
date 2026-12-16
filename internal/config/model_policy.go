@@ -8,10 +8,11 @@ import (
 )
 
 type ModelChange struct {
-	From     string    `json:"from"`
-	To       string    `json:"to"`
-	At       time.Time `json:"at"`
-	Rollback bool      `json:"rollback,omitempty"`
+	ObservedModel string    `json:"observed_model,omitempty"`
+	From          string    `json:"from"`
+	To            string    `json:"to"`
+	At            time.Time `json:"at"`
+	Rollback      bool      `json:"rollback,omitempty"`
 }
 
 type ModelPolicy struct {

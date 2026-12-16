@@ -72,27 +72,29 @@ func TestFamilyUpgradeProbeAndRollback(t *testing.T) {
 	}
 	c := testCatalog("nova-2.2-sol")
 	calls := 0
-	try := func(ok bool) {
+	try := func(ok bool, observed string) {
 		s, p := read()
 		err := upgradeOne(context.Background(), path, "a", s, p, c, func(_ context.Context, _ *config.Config, _ string, candidate config.Profile) probeOutcome {
 			calls++
 			if candidate.Model != "nova-2.2-sol" || candidate.ReasoningEffort != "medium" || candidate.ServiceTier != "priority" {
 				t.Fatal("wrong candidate")
 			}
-			return probeOutcome{OK: ok}
+			return probeOutcome{OK: ok, ObservedModel: observed}
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	try(false)
+	try(false, "")
+	try(true, "nova-2.1-sol")
+	try(true, "")
 	_, old := read()
 	if old.Model != "nova-2.1-sol" || old.Policy().Status != "probe_failed" {
 		t.Fatal("changed on probe failure")
 	}
-	try(true)
+	try(true, "nova-2.2-sol")
 	_, updated := read()
-	if updated.Model != "nova-2.2-sol" || updated.Policy().Previous(updated.Model) != old.Model {
+	if updated.Model != "nova-2.2-sol" || updated.Policy().Previous(updated.Model) != old.Model || updated.Policy().History[0].ObservedModel != updated.Model {
 		t.Fatal("upgrade missing")
 	}
 	if err := config.StoreModel(path, "a", old, old.Model, old.Policy()); err == nil {
@@ -104,9 +106,9 @@ func TestFamilyUpgradeProbeAndRollback(t *testing.T) {
 	if !rollbackRejectedModel(path, "a", updated, "execution", "unsupported reasoning effort") {
 		t.Fatal("rollback failed")
 	}
-	try(true)
+	try(true, "nova-2.2-sol")
 	_, final := read()
-	if calls != 2 || final.Model != old.Model || final.Policy().Status != "blocked" {
+	if calls != 4 || final.Model != old.Model || final.Policy().Status != "blocked" {
 		t.Fatal("retried blocked model")
 	}
 	data, _ := os.ReadFile(path)
