@@ -127,6 +127,7 @@ enum AccountAction: String, Equatable {
     case check
     case enable
     case disable
+    case delete
 }
 
 struct ManagedAccount: Codable, Equatable, Identifiable {
@@ -271,9 +272,15 @@ enum AccountValidation {
 
 struct AccountQuotaSummary: Equatable {
     struct Item: Equatable, Identifiable {
-        var profileName: String
+        var profileNames: [String]
         var quota: ProfileQuota
-        var id: String { profileName }
+        var id: [String] { profileNames }
+        var profileName: String { profileNames.joined(separator: "、") }
+        var title: String {
+            if let group = quota.group, !group.isEmpty { return group }
+            let ids = quota.buckets?.map(\.id).filter { !$0.isEmpty } ?? []
+            return ids.isEmpty ? profileName : ids.joined(separator: " / ")
+        }
 
         var shortLabel: String {
             switch quota.status {
@@ -289,16 +296,34 @@ struct AccountQuotaSummary: Equatable {
 
     static func forAccount(_ account: ManagedAccount, profiles: [ProfileEntry]) -> AccountQuotaSummary? {
         if account.backend == "codex", let quota = account.quota {
-            return AccountQuotaSummary(items: [Item(profileName: "Codex", quota: quota)])
+            return AccountQuotaSummary(items: [Item(profileNames: ["Codex"], quota: quota)])
         }
         guard account.backend == AccountBackend.agy.rawValue else { return nil }
         let listed = Set(account.profiles)
         let matching = profiles.filter { entry in
             entry.backend == AccountBackend.agy.rawValue && (entry.account.map { $0 == account.name } ?? listed.contains(entry.name))
         }
-        let items = matching.compactMap { entry -> Item? in
-            guard let quota = entry.quota else { return nil }
-            return Item(profileName: entry.name, quota: quota)
+        return pools(matching)
+    }
+
+    // Group only within one login. An unknown group without bucket IDs
+    // carries no evidence that two profiles share the same balance.
+    static func pools(_ entries: [ProfileEntry]) -> AccountQuotaSummary? {
+        var items: [Item] = []
+        var indices: [[String]: Int] = [:]
+        for entry in entries {
+            let quota = entry.quota ?? ProfileQuota(status: "unknown")
+            let buckets = quota.buckets?.map(\.id).filter { !$0.isEmpty }.sorted() ?? []
+            let key: [String]
+            if let group = quota.group, !group.isEmpty { key = ["group", group] + buckets }
+            else if !buckets.isEmpty { key = ["buckets"] + buckets }
+            else { key = ["profile", entry.name] }
+            if let index = indices[key] {
+                items[index].profileNames.append(entry.name)
+            } else {
+                indices[key] = items.count
+                items.append(Item(profileNames: [entry.name], quota: quota))
+            }
         }
         return items.isEmpty ? nil : AccountQuotaSummary(items: items)
     }
@@ -413,6 +438,13 @@ enum AccountOverview {
         }
     }
 
+    static func systemProfiles(_ entries: [ProfileEntry], backend: AccountBackend) -> [ProfileEntry] {
+        entries.filter { entry in
+            entry.backend == backend.rawValue && !entry.isClaudeGateway &&
+                (entry.account ?? "").isEmpty && (entry.codexAccount ?? "").isEmpty
+        }
+    }
+
     static func issue(_ accounts: [ManagedAccount], profiles: [ProfileEntry]) -> (id: String, message: String)? {
         if let account = accounts.first(where: { $0.parsedStatus.hasLoginIssue }) {
             return (account.id, "\(account.name) · \(account.parsedStatus.label)")
@@ -423,13 +455,17 @@ enum AccountOverview {
                 return (account.id, "\(account.name) · \(quota.headline)")
             }
         }
-        let exhausted = unmanaged(enabled, accounts: accounts).filter { $0.quota?.status == "exhausted" }
-        guard let first = exhausted.first else {
-            if let stale = accounts.first(where: {
-                !$0.parsedStatus.isDisabled && AccountQuotaSummary.forAccount($0, profiles: enabled)?.hasStale == true
-            }) { return (stale.id, "\(stale.name) · 额度待刷新") }
-            return enabled.contains { $0.quota?.status == "stale" } ? ("", "订阅额度待刷新") : nil
+        let other = unmanaged(enabled, accounts: accounts)
+        if let summary = AccountQuotaSummary.pools(systemProfiles(other, backend: .agy)), summary.hasExhausted {
+            let count = summary.items.filter { $0.quota.status == "exhausted" }.count
+            return ("", "Antigravity 系统账号 · \(count) 个额度池耗尽")
         }
-        return ("", exhausted.count == 1 ? "\(first.name) · 额度耗尽" : "\(exhausted.count) 个 Profile 额度耗尽")
+        if let first = other.first(where: { $0.quota?.status == "exhausted" }) {
+            return ("", "\(first.name) · 额度耗尽")
+        }
+        if let stale = accounts.first(where: {
+            !$0.parsedStatus.isDisabled && AccountQuotaSummary.forAccount($0, profiles: enabled)?.hasStale == true
+        }) { return (stale.id, "\(stale.name) · 额度待刷新") }
+        return enabled.contains { $0.quota?.status == "stale" } ? ("", "订阅额度待刷新") : nil
     }
 }

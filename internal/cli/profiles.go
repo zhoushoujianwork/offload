@@ -25,6 +25,7 @@ const (
 
 // profileEntry is one profile in the machine-readable list. It never carries token or token_cmd.
 type profileEntry struct {
+	AccountDisabled bool        `json:"account_disabled,omitempty"`
 	Quota           *quota.Info `json:"quota,omitempty"`
 	Disabled        bool        `json:"disabled"`
 	UseFor          string      `json:"use_for"`
@@ -487,6 +488,7 @@ func (e profileEntry) withAvailability(p config.Profile) profileEntry {
 	e.Available = p.Available()
 
 	e.Disabled = p.Disabled
+	e.AccountDisabled = p.AccountDisabled()
 	if p.Unavailable != nil {
 		e.UnavailableReason, e.UnavailableAt = config.SanitizeReason(p.Unavailable.Reason), p.Unavailable.At
 	}

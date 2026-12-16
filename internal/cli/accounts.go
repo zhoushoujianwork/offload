@@ -17,6 +17,8 @@ import (
 func cmdAccounts(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "delete":
+			return cmdAccountDelete(args[1:], stderr)
 		case "list", "sync", "check", "enable", "disable", "login":
 			return accountCenter(args, stdout, stderr)
 		}

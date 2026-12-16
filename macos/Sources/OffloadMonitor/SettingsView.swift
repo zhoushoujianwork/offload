@@ -359,7 +359,7 @@ struct ProfilesSettingsView: View {
             picker
             availability
             if !draft.isNew, let entry = snap?.entry(draft.name) {
-                Toggle("Disabled", isOn: Binding(get: { entry.isDisabled }, set: { value in
+                Toggle("Disabled", isOn: Binding(get: { entry.disabled == true }, set: { value in
                     Task { await profiles.save(ProfileSaveRequest(name: entry.name, create: false, disabled: value)) }
                 }))
                 .disabled(profiles.busy || entry.name == snap?.configuredDefault)
@@ -694,7 +694,7 @@ struct ProfilesSettingsView: View {
                 Spacer()
                 if profiles.testing.contains(e.name) { ProgressView().controlSize(.small) }
                 Button(profiles.testing.contains(e.name) ? "Testing…" : "Check profile") { retest(e.name) }
-                    .disabled(profiles.busy || profiles.checksPaused)
+                    .disabled(profiles.busy || profiles.checksPaused || e.accountDisabled == true)
                     .help(profiles.checksPaused ? ProfilesModel.offNotice : "Make one minimal real model call. Disabled profiles stay disabled.")
             }
         }

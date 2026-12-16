@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -193,4 +194,50 @@ func cmdAccountRemove(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return writeSnapshotAccounts(stdout, stderr)
+}
+
+// The explicit list prevents a stale confirmation from deleting newly bound profiles.
+func cmdAccountDelete(args []string, stderr io.Writer) int {
+	var expected []string
+	if len(args) != 4 || args[2] != "--profiles-json" || json.Unmarshal([]byte(args[3]), &expected) != nil || expected == nil {
+		return fail(stderr, errors.New("usage: accounts delete <backend> <name> --profiles-json '[\"profile\"]'"))
+	}
+	sort.Strings(expected)
+	backend, name := args[0], args[1]
+	err := config.DeleteAccount(backend, name, expected, func(cfg *config.Config, names []string) error {
+		states, err := activeLifecycleStates()
+		if err != nil {
+			return err
+		}
+		tasks, warnings, err := schedule.NewStore("").List()
+		if err != nil || len(warnings) > 0 {
+			return errors.New("cannot verify scheduled tasks")
+		}
+		matches := func(ref string) bool {
+			for _, key := range names {
+				if profileMatches(cfg, key, ref) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, st := range states {
+			if !st.Active() && !st.Unresolved {
+				continue
+			}
+			if matches(st.Profile) || (backend == "codex" && (st.CodexAccount == name || filepath.Clean(st.CodexHome) == filepath.Join(config.Dir(), "codex-accounts", name))) {
+				return errors.New("account is used by an active or queued worker")
+			}
+		}
+		for _, task := range tasks {
+			if matches(task.Profile) {
+				return errors.New("account profile is referenced by a scheduled task")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fail(stderr, err)
+	}
+	return 0
 }

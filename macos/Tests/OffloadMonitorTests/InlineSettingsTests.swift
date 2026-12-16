@@ -59,7 +59,7 @@ final class InlineSettingsTests: XCTestCase {
         subscription.backend = "agy"
         subscription.quota = ProfileQuota(status: "exhausted", group: "custom")
         XCTAssertEqual(AccountOverview.issue(managed, profiles: [subscription])?.id, "claude/personal")
-        XCTAssertEqual(AccountOverview.issue([], profiles: [subscription])?.message, "claude-native · 额度耗尽")
+        XCTAssertEqual(AccountOverview.issue([], profiles: [subscription])?.message, "Antigravity 系统账号 · 1 个额度池耗尽")
         subscription.disabled = true
         XCTAssertNil(AccountOverview.issue([], profiles: [subscription]))
     }

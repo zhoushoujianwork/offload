@@ -77,7 +77,7 @@ extension ProfileEntry {
 
     var statusNote: String {
         switch health {
-        case .disabled: return "已暂停检测"
+        case .disabled: return accountDisabled == true ? "关联账号已停用" : "已暂停检测"
         case .unavailable:
             let reason = unavailableReason ?? "检测失败"
             let summary = reason.components(separatedBy: " · ").first ?? reason

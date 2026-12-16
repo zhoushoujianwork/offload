@@ -174,6 +174,10 @@ offload accounts enable claude work
 offload accounts sync --json
 ```
 
+账号页在同一个 AGY 登录下按服务商返回的额度组与窗口标识合并显示，悬停可查看共享该池的 Profile。未绑定账号的 AGY 配置归入系统账号。停用托管账号会阻止关联 Profile 执行和设为默认，重新启用会保留各 Profile 原来的停用设置。
+
+展开托管账号，选择「删除账号及关联 Profile…」并核对清单。确认后会删除本机托管目录、关联的全部 Profile 和别名，保留系统登录、外部链接目标及历史记录。请先移除默认、候选及定时任务引用，并等待运行或排队任务结束。CLI 使用 `offload accounts delete <backend> <name> --profiles-json '["p1","p2"]'`，清单须与 `accounts list --json` 返回的关联名称完全一致，无关联时传 `[]`。
+
 修改已有 Profile 时只提交需要变更的字段。Claude 官方账号要求 `auth_mode` 为 `native`。用空字符串解除绑定。修改绑定后，已有 Claude 和 AGY 会话要求恢复原绑定才能续接。
 
 ```sh

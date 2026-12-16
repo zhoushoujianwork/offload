@@ -278,3 +278,96 @@ func TestDisabledOnlyPatchDoesNotRequireAccountSignIn(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedAccountCascade(t *testing.T) {
+	for _, backend := range []string{"agy", "claude", "codex"} {
+		t.Run(backend, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			field := "account"
+			if backend == "codex" {
+				field = "codex_account"
+			}
+			path := profileCfg(t, strings.NewReplacer("BACKEND", backend, "FIELD", field).Replace(
+				`{"default":"keep","future":42,"profiles":{"x":{"backend":"BACKEND","FIELD":"work","aliases":["alias-x"]},"y":{"backend":"BACKEND","FIELD":"work","disabled":true},"keep":{"backend":"BACKEND","FIELD":"other","future":17}}}`))
+			home, err := config.AccountHome(backend, "work", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			external := filepath.Join(t.TempDir(), "auth.json")
+			if err = os.WriteFile(external, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Symlink(external, filepath.Join(home, "auth.json")); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"accounts", "delete", backend, "work", "--profiles-json"}
+			for _, list := range []string{"null", "[]", `["x"]`, `["x","z"]`} {
+				if code, _, _ := runProfileCLI(append(args, list), ""); code == 0 {
+					t.Fatal("stale confirmation accepted", list)
+				}
+			}
+			if code, _, msg := runProfileCLI(append(args, `["y","x"]`), ""); code != 0 {
+				t.Fatal(msg)
+			}
+			if _, err = os.Stat(home); !os.IsNotExist(err) {
+				t.Fatal("account still exists", err)
+			}
+			if b, err := os.ReadFile(external); err != nil || string(b) != "keep" {
+				t.Fatal("external link target changed")
+			}
+			c, err := config.Load(path)
+			if err != nil || len(c.Profiles) != 1 || c.Profiles["keep"].AccountID() != "other" {
+				t.Fatal(c, err)
+			}
+			if b, _ := os.ReadFile(path); !strings.Contains(string(b), `"future": 17`) || !strings.Contains(string(b), `"future": 42`) {
+				t.Fatal("unknown fields lost")
+			}
+		})
+	}
+}
+
+func TestManagedAccountCascadeGuards(t *testing.T) {
+	for _, kind := range []string{"default", "fallback", "busy", "schedule", "queued"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			raw := strings.Replace(lifecycleConfig, `"aliases":`, `"codex_account":"work","aliases":`, 1)
+			if kind == "default" {
+				raw = strings.Replace(raw, `"default":"a"`, `"default":"bee"`, 1)
+			}
+			if kind == "fallback" {
+				raw = strings.Replace(raw, "{", `{"caller_defaults":{"codex":"a"},"caller_fallbacks":{"codex":["bee"]},`, 1)
+			}
+			path := profileCfg(t, raw)
+			home, err := config.AccountHome("codex", "work", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "busy":
+				release, err := config.LockAccount("codex", "work", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			case "schedule":
+				if err = schedule.NewStore("").Save(&schedule.Task{ID: "t-guard", Profile: "bee"}); err != nil {
+					t.Fatal(err)
+				}
+			case "queued":
+				if err = live.Publish(live.State{PID: os.Getpid(), Phase: live.Queued, Profile: "bee", StartedAt: time.Now()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, _, _ := runProfileCLI([]string{"accounts", "delete", "codex", "work", "--profiles-json", `["b"]`}, "")
+			if code == 0 {
+				t.Fatal("unsafe deletion")
+			}
+			if b, _ := os.ReadFile(path); string(b) != raw {
+				t.Fatal("config changed")
+			}
+			if _, err = os.Stat(home); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

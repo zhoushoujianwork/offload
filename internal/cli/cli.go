@@ -38,6 +38,7 @@ const usage = `offload — hand a task to Claude Code or Codex; print only its f
 usage:
   offload [flags] "task"        run a task (task may also come on stdin; -m, -effort, -fast override the profile for this run)
   offload accounts list|sync --json   list accounts or refresh native sign-in status
+  offload accounts delete <backend> <name> --profiles-json '["profile"]'
   offload accounts login|check|enable|disable <codex|claude|agy> <name>
   offload accounts [--json]    list managed Codex accounts
   offload accounts add <name>  add a managed account using device sign-in
