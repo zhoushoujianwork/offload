@@ -8,6 +8,7 @@ struct AccountsView: View {
 
     @Binding var selectedID: String
     @State private var showingAddSheet = false
+    @State private var deleteTarget: ManagedAccount?
     @State private var confirmLoginTarget: ManagedAccount?
 
     private var entries: [ManagedAccount] { accounts.snapshot?.accounts ?? [] }
@@ -56,6 +57,17 @@ struct AccountsView: View {
             } onCancel: {
                 showingAddSheet = false
             }
+        }
+        .alert("删除托管账号及关联 Profile？", isPresented: Binding(
+            get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }
+        ), presenting: deleteTarget) { target in
+            Button("删除账号及关联配置", role: .destructive) {
+                Task { await accounts.perform(.delete, backend: target.backend, name: target.name,
+                                              expectedProfiles: target.profiles) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { target in
+            Text("将移除本机托管目录 \(target.id) 及 \(target.profiles.count) 个 Profile。外部链接目标不受影响。此操作无法撤销。\n" + target.profiles.joined(separator: "、"))
         }
         .alert(confirmTitle, isPresented: Binding(
             get: { confirmLoginTarget != nil },
@@ -173,7 +185,12 @@ struct AccountsView: View {
                         ForEach(groups) { group in providerSection(group) }
                         let list = profiles.snapshot?.profiles ?? []
                         let other = AccountOverview.unmanaged(list, accounts: entries)
-                        if !other.isEmpty { profileSection("其他订阅 · Profiles", entries: other) }
+                        ForEach(AccountBackend.allCases) { backend in
+                            let system = AccountOverview.systemProfiles(other, backend: backend)
+                            if !system.isEmpty { systemSection(backend, entries: system) }
+                        }
+                        let missing = other.filter { !($0.account ?? "").isEmpty || !($0.codexAccount ?? "").isEmpty }
+                        if !missing.isEmpty { profileSection("待核对的账号绑定", entries: missing) }
                         let gateways = list.filter(\.isClaudeGateway)
                         if !gateways.isEmpty { profileSection("第三方代理", entries: gateways) }
                         Button("在 Profiles 中管理订阅与代理", action: openProfiles).buttonStyle(.link)
@@ -186,6 +203,34 @@ struct AccountsView: View {
                 .onChange(of: selectedID) { id in reader.scrollTo(id, anchor: .center) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func systemSection(_ backend: AccountBackend, entries: [ProfileEntry]) -> some View {
+        let title = backend == .agy ? "Antigravity" : backend.title
+        let enabled = entries.filter { !$0.isDisabled }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title + " · 系统账号").fontWeight(.semibold)
+                Spacer()
+                Button("\(entries.count) 个 Profile", action: openProfiles).buttonStyle(.link)
+                    .help(entries.map(\.name).joined(separator: "、"))
+            }.font(.caption).foregroundStyle(.secondary)
+            Group {
+                if backend == .agy, let summary = AccountQuotaSummary.pools(enabled) {
+                    poolRows(summary)
+                } else {
+                    HStack {
+                        Image(systemName: backend.symbol).foregroundStyle(Color.monitorAccent)
+                        Text(backend.unboundLabel)
+                        Spacer()
+                        if enabled.isEmpty { Text("已停用").foregroundStyle(.secondary) }
+                        else if enabled.allSatisfy(\.isUnavailable) { Text("不可用").foregroundStyle(.orange) }
+                        else if enabled.contains(where: \.isUnavailable) { Text("部分不可用").foregroundStyle(.orange) }
+                        else { Text("可用").foregroundStyle(Color.monitorAccent) }
+                    }
+                }
+            }.padding(12).overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.quaternary))
         }
     }
 
@@ -204,6 +249,10 @@ struct AccountsView: View {
                     .background(selected?.id == account.id ? Color.accentColor.opacity(0.14) : Color.clear)
                     .accessibilityAddTraits(selected?.id == account.id ? .isSelected : [])
                     .id(account.id)
+                    if account.backend == "agy", !account.parsedStatus.isDisabled,
+                       let summary = AccountQuotaSummary.forAccount(account, profiles: profiles.snapshot?.profiles ?? []) {
+                        poolRows(summary).padding(.leading, 48).padding(.trailing, 12).padding(.bottom, 10)
+                    }
                     if selectedID == account.id { detailCard(account).padding(6) }
                 }
             }
@@ -243,7 +292,9 @@ struct AccountsView: View {
 
             if isBusy {
                 ProgressView().controlSize(.small)
-            } else if let quota {
+            } else if account.backend == "agy", !status.isDisabled, let quota {
+                Text("\(quota.items.count) 个额度池").foregroundStyle(.secondary)
+            } else if let quota, !status.isDisabled {
                 HStack(spacing: 6) {
                     if let frac = quota.lowestRemainingFraction, !quota.allExhausted {
                         ProgressView(value: min(1, max(0, frac)))
@@ -262,6 +313,26 @@ struct AccountsView: View {
         .padding(.horizontal, 10)
         .frame(height: 54)
         .help("\(account.name) · \(status.label) · \(profileSummary)")
+    }
+
+    private func poolRows(_ summary: AccountQuotaSummary) -> some View {
+        VStack(spacing: 9) {
+            ForEach(summary.items) { item in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.title).fontWeight(.medium).lineLimit(1)
+                        if let retry = item.quota.retryAt {
+                            Text(ProfileQuota.localTime(retry) + " 恢复").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if item.quota.status == "available", let remaining = item.quota.remainingFraction {
+                        ProgressView(value: min(1, max(0, remaining))).frame(width: 72).tint(.monitorAccent)
+                    }
+                    Text(item.shortLabel).foregroundStyle(item.quota.status == "available" ? Color.monitorAccent : .orange)
+                }.contentShape(Rectangle()).help("关联 Profile · " + item.profileName)
+            }
+        }
     }
 
     private func detailCard(_ account: ManagedAccount) -> some View {
@@ -322,18 +393,11 @@ struct AccountsView: View {
                 .truncationMode(.tail)
                 .help(account.profiles.joined(separator: ", "))
 
-            if let quota {
-                ForEach(quota.items) { item in
-                    HStack {
-                        Text(item.profileName).lineLimit(1)
-                        Spacer()
-                        if let retry = item.quota.retryAt {
-                            Text(ProfileQuota.localTime(retry) + " 恢复")
-                        }
-                        Text(item.shortLabel).foregroundStyle(quota.tint)
-                    }.font(.caption)
-                }
-            }
+            if account.backend != "agy", let quota { poolRows(quota) }
+            Button("删除账号及关联 Profile…", role: .destructive) { deleteTarget = account }
+                .controlSize(.small)
+                .disabled(!accounts.isAvailable || accounts.busy || profiles.busy || profiles.hasUnsavedEdits)
+                .help("请先保存 Profile 修改，并将关联配置移出默认和候选列表")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)

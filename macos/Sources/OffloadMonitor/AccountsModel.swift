@@ -88,7 +88,7 @@ final class AccountsModel: ObservableObject {
 
     /// Runs `check`, `enable`, or `disable` for one account and refreshes both accounts and profiles afterwards.
     @discardableResult
-    func perform(_ action: AccountAction, backend: String, name: String) async -> Bool {
+    func perform(_ action: AccountAction, backend: String, name: String, expectedProfiles: [String]? = nil) async -> Bool {
         guard action != .login else {
             return await loginAndWait(backend: backend, name: name, isNew: false)
         }
@@ -106,7 +106,7 @@ final class AccountsModel: ObservableObject {
 
         var succeeded = false
         do {
-            try await cli.runAccountAction(action, backend: backend, name: name)
+            try await cli.runAccountAction(action, backend: backend, name: name, expectedProfiles: expectedProfiles)
             succeeded = true
             notice = Self.successNotice(action, backend: backend, name: name)
         } catch is CancellationError {
@@ -209,6 +209,7 @@ final class AccountsModel: ObservableObject {
         switch action {
         case .check: return "已完成账号检测：\(name)"
         case .enable: return "已启用账号：\(name)"
+        case .delete: return "已删除账号及关联 Profile · \(name)"
         case .disable: return "已停用账号：\(name)"
         case .login: return "账号「\(name)」已完成登录。"
         }

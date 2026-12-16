@@ -85,6 +85,28 @@ final class AccountCenterTests: XCTestCase {
         XCTAssertNil(AccountQuotaSummary.forAccount(codexAcc, profiles: [gemini]))
     }
 
+    func testAccountPoolIdentityAndEffectiveDisable() throws {
+        let snap = try ProfilesSnapshot.decode(Data(Fixtures.profiles(["agy", "agy-gemini", "agy-claude", "remote"].map {
+            Fixtures.profile(name: $0, backend: "agy", auth: "native")
+        }).utf8))
+        var list = snap.profiles
+        for i in list.indices {
+            list[i].quota = ProfileQuota(status: "exhausted", group: i == 2 ? "group B" : "group A")
+        }
+        list[3].account = "remote"
+        let account = ManagedAccount(backend: "agy", name: "remote", status: "ready", profiles: ["remote"])
+        let system = AccountOverview.unmanaged(list, accounts: [account])
+        let pools = try XCTUnwrap(AccountQuotaSummary.pools(system))
+        XCTAssertEqual(pools.items.map(\.title), ["group A", "group B"])
+        XCTAssertEqual(pools.items[0].profileNames, ["agy", "agy-gemini"])
+        XCTAssertEqual(AccountQuotaSummary.forAccount(account, profiles: list)?.items.first?.profileNames, ["remote"])
+        XCTAssertEqual(AccountOverview.issue([], profiles: system)?.message, "Antigravity 系统账号 · 2 个额度池耗尽")
+        list[3].accountDisabled = true
+        XCTAssertEqual(list[3].health, .disabled)
+        XCTAssertTrue(list[3].isDisabled)
+        XCTAssertFalse(list[3].disabled == true)
+    }
+
     // MARK: - Profile editor account binding
 
     func testProfileEditorAccountBindingAndLegacyPreservation() throws {
@@ -194,7 +216,7 @@ final class AccountCenterTests: XCTestCase {
         if [ "$1" = "accounts" ] && [ "$2" = "login" ]; then
           \(loginBehavior)
         fi
-        if [ "$1" = "accounts" ] && { [ "$2" = "check" ] || [ "$2" = "enable" ] || [ "$2" = "disable" ]; }; then
+        if [ "$1" = "accounts" ] && { [ "$2" = "check" ] || [ "$2" = "enable" ] || [ "$2" = "disable" ] || [ "$2" = "delete" ]; }; then
           \(actionBehavior)
         fi
         echo "unexpected: $*" >&2
@@ -203,6 +225,19 @@ final class AccountCenterTests: XCTestCase {
         try script.write(to: exe, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
         return (dir, OffloadCLI(executable: exe, timeout: 5), argvLog)
+    }
+
+    @MainActor func testDeleteRequiresConfirmedProfileList() async throws {
+        let (dir, cli, log) = try makeFakeAccountsCLI(listJSON: #"{"accounts":[]}"#)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = AccountsModel(cli: cli)
+        let refused = await model.perform(.delete, backend: "agy", name: "work")
+        XCTAssertFalse(refused)
+        let deleted = await model.perform(.delete, backend: "agy", name: "work", expectedProfiles: ["a", "b"])
+        XCTAssertTrue(deleted)
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.filter { $0.contains("accounts delete") }.map(String.init),
+                       [#"accounts delete agy work --profiles-json ["a","b"]"#])
     }
 
     @MainActor func testAccountActionsRefreshAndNeverLeakRawErrors() async throws {

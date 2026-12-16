@@ -32,6 +32,9 @@ func (r *candidateRoute) next(ctx context.Context, cfg *config.Config, caller, p
 		}
 		for _, ref := range names {
 			name, p, err := cfg.ResolveForRun(ref)
+			if err != nil && p.AccountDisabled() {
+				continue
+			}
 			if err != nil {
 				return "", fmt.Errorf("default profile for --caller %s: %w", caller, err)
 			}

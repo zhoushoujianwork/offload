@@ -23,6 +23,9 @@ func (p Profile) AccountID() string {
 	}
 	return p.Account
 }
+func (p Profile) AccountDisabled() bool {
+	return p.AccountID() != "" && ReadAccount(p.BackendName(), p.AccountID()).Disabled
+}
 func (p Profile) AccountAvailable() bool {
 	return p.AccountID() == "" || AccountUsable(p.BackendName(), p.AccountID())
 }

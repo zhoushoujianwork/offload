@@ -20,10 +20,11 @@ struct ProfileEntry: Codable, Equatable, Identifiable {
     /// Optional so older CLI output still decodes; nil means available.
     var available: Bool? = nil
     var disabled: Bool? = nil
+    var accountDisabled: Bool? = nil
     var unavailableReason: String? = nil
     var unavailableAt: String? = nil
     var id: String { name }
-    var isDisabled: Bool { disabled == true }
+    var isDisabled: Bool { disabled == true || accountDisabled == true }
     var isUnavailable: Bool { available == false && !isDisabled }
     var unavailableDate: Date? {
         guard let unavailableAt else { return nil }
@@ -457,6 +458,7 @@ extension ProfileDraft {
 enum ProfilePresentation {
     static func pickerTitle(_ p: ProfileEntry) -> String {
         let base = p.model.isEmpty ? p.name : "\(p.name) — \(p.model)"
+        if p.accountDisabled == true { return "\(base) (账号已停用)" }
         if p.isDisabled { return "\(base) (disabled)" }
         if p.isUnavailable { return "\(base) (unavailable)" }
         if p.isClaudeGateway && p.lastSuccessAt == nil { return "\(base) (unchecked)" }

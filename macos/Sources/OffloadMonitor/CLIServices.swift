@@ -179,22 +179,27 @@ struct OffloadCLI {
         case .login: return "账号登录未完成，请检查浏览器授权后重试。"
         case .check: return "账号检测失败，请稍后重试或重新登录。"
         case .enable: return "启用账号失败，请稍后重试。"
+        case .delete: return "删除失败。请刷新账号，检查默认配置、候选列表、运行中任务及定时任务的引用。"
         case .disable: return "停用账号失败，请稍后重试。"
         }
     }
 
     /// Runs `offload accounts login|check|enable|disable <backend> <name>`.
     /// Exit 0 is success (no JSON expected). Never surfaces raw stdout/stderr or secrets.
-    func runAccountAction(_ action: AccountAction, backend: String, name: String,
+    func runAccountAction(_ action: AccountAction, backend: String, name: String, expectedProfiles: [String]? = nil,
                           control: ProcessControl? = nil) async throws {
-        guard let args = Self.accountActionArguments(action, backend: backend, name: name) else {
+        guard var args = Self.accountActionArguments(action, backend: backend, name: name) else {
             throw CLIError.invalidArgument("无效的账号参数。")
+        }
+        if action == .delete {
+            guard let expectedProfiles else { throw CLIError.invalidArgument("请先确认关联 Profile。") }
+            args += ["--profiles-json", String(decoding: try JSONEncoder().encode(expectedProfiles), as: UTF8.self)]
         }
         let actionTimeout: TimeInterval
         switch action {
         case .login: actionTimeout = accountLoginTimeout
         case .check: actionTimeout = max(timeout, Self.accountCheckTimeout)
-        case .enable, .disable: actionTimeout = timeout
+        case .enable, .disable, .delete: actionTimeout = timeout
         }
         do {
             _ = try await run(args, control: control, commandTimeout: actionTimeout)

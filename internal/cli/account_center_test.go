@@ -71,7 +71,24 @@ if test "$#" = 1; then touch "$HOME/session";else test -e "$HOME/session";fi
 	if p.Available() || !config.AccountUsable("agy", "work") {
 		t.Fatal("wrong account disabled")
 	}
+	cfg, err := config.Load(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = cfg.ResolveForRun("first"); err == nil {
+		t.Fatal("disabled account resolved")
+	}
+	if config.SetDefault(config.Path(), "first") == nil || config.SetCandidates(config.Path(), "codex", []string{"first"}) == nil {
+		t.Fatal("disabled account accepted as default")
+	}
+	snap, err := buildProfileSnapshot(config.Path())
+	if err != nil || !snap.Profiles[0].AccountDisabled || snap.Profiles[0].Disabled || snap.Profiles[0].Available {
+		t.Fatal("wrong profile switches", err)
+	}
 	run("enable", "claude", "work")
+	if _, _, err = cfg.ResolveForRun("first"); err != nil {
+		t.Fatal(err)
+	}
 	home, _ := config.AccountHome("claude", "work", false)
 	if err := os.Remove(filepath.Join(home, "session")); err != nil {
 		t.Fatal(err)

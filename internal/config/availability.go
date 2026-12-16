@@ -167,13 +167,16 @@ func (p Profile) CheckEnabled(name string) error {
 	if p.Disabled {
 		return fmt.Errorf("profile %q is disabled; enable it with: offload profile enable %s", name, name)
 	}
+	if p.AccountDisabled() {
+		return fmt.Errorf("managed account for profile %q is disabled", name)
+	}
 	return nil
 }
 
 // ResolveForRun resolves a profile and checks the explicit administrative switch.
 func (c *Config) ResolveForRun(name string) (string, Profile, error) {
 	n, p, err := c.Resolve(name)
-	if p.Disabled {
+	if err == nil || p.Disabled {
 		err = p.CheckEnabled(n)
 	}
 	return n, p, err

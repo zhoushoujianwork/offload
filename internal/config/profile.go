@@ -141,6 +141,9 @@ func SaveProfile(path, name string, p Profile, add bool) error {
 	}
 	var defaultName string
 	_ = json.Unmarshal(fields["default"], &defaultName)
+	if add && p.AccountDisabled() {
+		return fmt.Errorf("managed account is disabled")
+	}
 	if p.Disabled && (add || name == defaultName) {
 		return fmt.Errorf("set another default first")
 	}

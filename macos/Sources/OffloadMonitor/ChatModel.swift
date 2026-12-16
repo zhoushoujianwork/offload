@@ -204,6 +204,9 @@ final class ChatModel: ObservableObject, Identifiable {
         if phase == .loading { return "Loading the conversation…" }
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Type a message first." }
         if externalBusy { return "Another offload run is using this conversation. Send is available when it finishes." }
+        if let entry = env.profiles.snapshot?.entry(isNew ? profileName : originalProfile), entry.isDisabled {
+            return entry.accountDisabled == true ? "关联账号已停用，请先启用账号。" : "该 Profile 已停用。"
+        }
         if isNew {
             if profileName.isEmpty { return "No profile is selected. Choose one in Settings > Profiles." }
             if profileMissing { return "The profile “\(profileName)” no longer exists. Choose another." }
