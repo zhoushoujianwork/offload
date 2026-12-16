@@ -74,6 +74,11 @@ func ReadStats(path string, now time.Time, caller ...string) (StatsLog, error) {
 			continue
 		}
 		r := m.Record
+		// Older clients recorded flag help as a configuration failure.
+		// Keep the raw audit log and its accounting line numbers intact.
+		if r.Status == "error" && r.ErrorKind == "configuration" && r.Error == "flag: help requested" && r.Turns == 0 && r.Session == "" {
+			continue
+		}
 		applyAccountingPatch(&r, raw, line, patches)
 		normalizeCost(&r)
 		idx := len(out.Records)

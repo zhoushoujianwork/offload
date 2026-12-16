@@ -221,3 +221,19 @@ func TestReadStatsDoesNotMaterializeHistoricalBodies(t *testing.T) {
 	}
 	t.Logf("ReadStats: %d bytes allocated for a %d byte log", alloc, fi.Size())
 }
+
+func TestReadStatsSkipsOnlyLegacyHelp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runs.jsonl")
+	for _, message := range []string{"flag: help requested", "flag provided but not defined"} {
+		if err := Append(path, Record{TS: "2026-10-29 11:00:00", Status: "error", ErrorKind: "configuration", Error: message}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := ReadStats(path, time.Now())
+	if err != nil || len(stats.Records) != 1 || stats.Records[0].Error != "flag provided but not defined" || stats.Corrupt != 0 {
+		t.Fatal(stats, err)
+	}
+	if all, err := Read(path); err != nil || len(all) != 2 {
+		t.Fatal("raw audit changed", err)
+	}
+}

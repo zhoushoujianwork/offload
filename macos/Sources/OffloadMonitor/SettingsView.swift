@@ -414,6 +414,10 @@ struct ProfilesSettingsView: View {
                         .help("Profile for new runs that pass --caller \(caller.rawValue)")
                         .accessibilityLabel("\(caller.label) default profile")
                         Menu {
+                            Toggle("候选不可用时按剩余额度使用托管 Codex", isOn: Binding(
+                                get: { s.callerCodexFallback[caller.rawValue] == true },
+                                set: { enabled in Task { await profiles.setCodexFallback(caller, enabled: enabled) } }))
+                            Divider()
                             Text("On quota exhaustion, try in order")
                             ForEach(extras.indices, id: \.self) { index in
                                 Button("Remove \(index + 1). \(extras[index])") {

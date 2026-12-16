@@ -103,7 +103,31 @@ struct ActiveTask: Codable, Equatable, Identifiable {
     }
 }
 
+struct ProfileSwitch: Codable, Equatable {
+    var from: String
+    var to: String
+    var reason: String
+
+    var notice: String {
+        let label: String
+        switch reason {
+        case "quota exhausted": label = "额度耗尽"
+        case "account sign-in required": label = "需要登录"
+        case "account unavailable": label = "账号不可用"
+        case "profile disabled": label = "配置已停用"
+        case "verified candidate preferred": label = "优先使用已验证配置"
+        default: label = "配置不可用"
+        }
+        return "\(from) → \(to) · \(label)"
+    }
+}
+
 struct RecentRun: Codable, Equatable {
+    var profileSwitches: [ProfileSwitch]? = nil
+    var routingNotice: String? {
+        guard let switches = profileSwitches, !switches.isEmpty else { return nil }
+        return switches.map(\.notice).joined(separator: " / ")
+    }
     var runId: String? = nil
     var ts: String
     var status: String

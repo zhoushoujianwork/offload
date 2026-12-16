@@ -51,6 +51,7 @@ struct ProfilesSnapshot: Codable, Equatable {
     var activeSource: String
     var delegationMode: String
     /// Saved default profile per `--caller` ID (`caller_defaults`). Empty when none, or when an older CLI omits it.
+    var callerCodexFallback: [String: Bool] = [:]
     var callerFallbacks: [String: [String]] = [:]
     var callerDefaults: [String: String] = [:]
     var profiles: [ProfileEntry]
@@ -58,7 +59,7 @@ struct ProfilesSnapshot: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case managedAccounts, schemaVersion, configExists, configuredDefault, active, activeSource, delegationMode
-        case callerFallbacks, callerDefaults, profiles, warnings
+        case callerCodexFallback, callerFallbacks, callerDefaults, profiles, warnings
     }
 
     init(from decoder: Decoder) throws {
@@ -70,6 +71,7 @@ struct ProfilesSnapshot: Codable, Equatable {
         active = try c.decode(String.self, forKey: .active)
         activeSource = try c.decode(String.self, forKey: .activeSource)
         delegationMode = try c.decode(String.self, forKey: .delegationMode)
+        callerCodexFallback = try c.decodeIfPresent([String: Bool].self, forKey: .callerCodexFallback) ?? [:]
         callerFallbacks = try c.decodeIfPresent([String: [String]].self, forKey: .callerFallbacks) ?? [:]
         callerDefaults = try c.decodeIfPresent([String: String].self, forKey: .callerDefaults) ?? [:]
         profiles = try c.decode([ProfileEntry].self, forKey: .profiles)

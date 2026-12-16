@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhoushoujianwork/offload/internal/config"
 	"github.com/zhoushoujianwork/offload/internal/history"
+	"github.com/zhoushoujianwork/offload/internal/quota"
 )
 
 func TestQuotaCandidates(t *testing.T) {
@@ -112,6 +114,9 @@ echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
 	before, _ := history.Read(history.Path())
 	check("free", true, "--prefer", "a")
 	after, _ := history.Read(history.Path())
+	if last := after[len(after)-1]; len(last.ProfileSwitches) != 1 || last.ProfileSwitches[0].From != "a" || last.ProfileSwitches[0].To != "free" || last.ProfileSwitches[0].Reason != "quota exhausted" {
+		t.Fatalf("missing quota switch: %+v", last.ProfileSwitches)
+	}
 	if len(after) != len(before)+1 {
 		t.Fatal("launched exhausted candidates")
 	}
@@ -127,5 +132,79 @@ echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
 	cfg, err := config.Load(config.Path())
 	if err != nil || len(cfg.CallerFallbacks) != 0 {
 		t.Fatal(err)
+	}
+}
+
+func TestManagedCodexFallback(t *testing.T) {
+	work, _ := setupCodex(t, codexReply)
+	cfg, err := config.Load(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CallerDefaults = map[string]string{"codex": "cheap"}
+	p := cfg.Profiles["cheap"]
+	p.Unavailable = &config.Unavailable{Reason: "unavailable", At: "2026-01-01T00:00:00Z"}
+	cfg.Profiles["cheap"] = p
+	for name, remaining := range map[string]float64{"low": 0.1, "best": 0.8, "stale": 1, "empty": 0, "disabled": 1, "unchecked": 1, "partial": 1} {
+		home, err := config.AccountHome("codex", name, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(home, "auth.json"), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name != "unchecked" {
+			if err = config.WriteAccount("codex", name, config.AccountState{Status: "ready", Disabled: name == "disabled"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		snap := quota.Snapshot{Updated: time.Now(), Models: map[string]int{"codex": 0}, Groups: []quota.Group{{Name: "Codex", Buckets: []quota.Bucket{{Remaining: &remaining, Reset: time.Now().Add(time.Hour)}}}}}
+		if name == "partial" {
+			snap.Groups[0].Buckets = append(snap.Groups[0].Buckets, quota.Bucket{})
+		}
+		if name == "stale" {
+			snap.Updated = time.Now().Add(-time.Hour)
+		}
+		b, _ := json.Marshal(snap)
+		if err = os.WriteFile(filepath.Join(home, ".offload-quota.json"), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Profiles[name] = config.Profile{Backend: "codex", CodexAccount: name, Model: "test-model"}
+	}
+	cfg.Profiles["same-login"] = cfg.Profiles["best"]
+	b, _ := json.Marshal(cfg)
+	if err = os.WriteFile(config.Path(), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runCLI("--caller", "codex", "-d", work, "task"); code == 0 {
+		t.Fatal("fallback must be opt-in")
+	}
+	if code, _, msg := runCLI("default", "--caller", "codex", "--managed-codex-fallback", "on"); code != 0 {
+		t.Fatal(msg)
+	}
+	code, out, msg := runCLI("default", "--caller", "codex", "--json")
+	candidates := decodeCandidatesJSON(t, out)
+	if code != 0 || len(candidates) != 3 || candidates[0].Available || candidates[1].Name != "best" || candidates[2].Name != "low" {
+		t.Fatal(out, msg)
+	}
+	for _, preferred := range []string{"cheap", "best"} {
+		code, out, msg = runCLI("--caller", "codex", "--prefer", preferred, "-json", "-d", work, "task")
+		var r history.Record
+		if code != 0 || json.Unmarshal([]byte(out), &r) != nil || r.Profile != "best" || len(r.ProfileSwitches) != 1 || r.ProfileSwitches[0].From != "cheap" || !strings.Contains(msg, "cheap → best") {
+			t.Fatal(code, out, msg)
+		}
+	}
+	if err := config.MarkAvailable(config.Path(), "cheap"); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ = runCLI("default", "--caller", "codex", "--json")
+	if c := decodeCandidatesJSON(t, out); len(c) != 1 || c[0].Name != "cheap" {
+		t.Fatal("reserves appeared before needed", out)
+	}
+	if code, _, msg := runCLI("default", "--caller", "codex", "--clear"); code != 0 {
+		t.Fatal(msg)
+	}
+	if cfg, err := config.Load(config.Path()); err != nil || cfg.CallerCodexFallback["codex"] {
+		t.Fatal("clear retained fallback", err)
 	}
 }

@@ -250,6 +250,17 @@ final class ProfilesModel: ObservableObject {
         return true
     }
 
+    func setCodexFallback(_ caller: CallerDefaultCaller, enabled: Bool) async {
+        guard let cli, !busy else { return }
+        busy = true
+        defer { busy = false }
+        actionError = nil
+        do {
+            _ = try await cli.run(["default", "--caller", caller.rawValue, "--managed-codex-fallback", enabled ? "on" : "off"])
+            if !(await fetch(cli)) { actionError = "已保存，请刷新 Profile 列表。" }
+        } catch { actionError = message(error) }
+    }
+
     /// Sets (nil profile: clears) the default profile of one caller, then re-reads. Serialized with every other
     /// action through `busy`. A failed command changes nothing, shows its message and re-reads nothing.
     @discardableResult

@@ -30,6 +30,13 @@ final class StatsDecodeTests: XCTestCase {
         return Data((s + ",\"workload\":\(workload),\"daily\":\(daily)}").utf8)
     }
 
+    func testRoutingNotice() throws {
+        let raw = Self.full.replacingOccurrences(of: #""result":"done""#,
+            with: #""result":"done","profile_switches":[{"from":"one","to":"two","reason":"quota exhausted"}]"#)
+        let s = try StatsDecoder.decode(Data(raw.utf8))
+        XCTAssertEqual(s.recent.first?.routingNotice, "one → two · 额度耗尽")
+    }
+
     func testDecodesFullDocument() throws {
         let s = try StatsDecoder.decode(Data(Self.full.utf8))
         XCTAssertEqual(s.period, "today")

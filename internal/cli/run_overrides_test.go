@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/zhoushoujianwork/offload/internal/config"
+	"github.com/zhoushoujianwork/offload/internal/history"
 )
 
 func saveEffortProfile(t *testing.T, name, effort, tier string) {
@@ -147,8 +148,12 @@ func TestInvalidRunOverridesDoNotStartWorkers(t *testing.T) {
 }
 
 func TestHelpShowsRunOverrides(t *testing.T) {
+	setup(t, okReply)
 	code, _, stderr := runCLI("--help")
-	if code != 2 || !strings.Contains(stderr, "-effort") || !strings.Contains(stderr, "-fast") {
+	if _, err := os.Stat(history.Path()); !os.IsNotExist(err) {
+		t.Fatal("help wrote a run", err)
+	}
+	if code != 0 || !strings.Contains(stderr, "-effort") || !strings.Contains(stderr, "-fast") {
 		t.Fatal(code, stderr)
 	}
 }

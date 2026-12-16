@@ -71,6 +71,7 @@ usage:
                                 discover model IDs to pass to -m for a single run
   offload default [profile]     show or set the saved default profile
   offload default --caller ID [profile|--clear]
+  offload default --caller ID --managed-codex-fallback on|off
   offload default --caller ID --json | --pool PROFILE [PROFILE ...]
                                 show, set or clear (--clear) the profile new runs with --caller ID use
                                 (a routing convenience, not authentication or access control)
@@ -237,6 +238,9 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	disallowedTools := fs.String("disallowed-tools", "", "explicit comma-separated Claude tool denylist")
 	onUnsupportedTools := fs.String("on-unsupported-tools", worker.UnsupportedToolsFail, "when the profile's backend cannot enforce a tool restriction (Codex): fail (default) or ignore (run without it and record tool_restriction: not_enforced)")
 	parseErr := fs.Parse(args)
+	if errors.Is(parseErr, flag.ErrHelp) {
+		return 0
+	}
 	task := strings.Join(fs.Args(), " ")
 	callerID := history.CallerOrUnspecified(caller.value)
 	if parseErr != nil {
@@ -254,6 +258,7 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	}
 	eventsStarted := false
 	finish := func() int {
+		rec.ProfileSwitches = route.switches
 		if events != nil {
 			var err error
 			if !eventsStarted {
@@ -416,7 +421,15 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	if *prefer != "" && !route.initialized {
 		return failRun(errors.New("--prefer requires a new caller-default run without profile, model, thread or events overrides"))
 	}
-	selected = firstNonEmpty(selected, firstNonEmpty(os.Getenv("OFFLOAD_PROFILE"), cfg.EffectiveDefault()))
+	if selected == "" {
+		selected = os.Getenv("OFFLOAD_PROFILE")
+	}
+	if selected == "" {
+		selected = cfg.EffectiveDefault()
+		if *resume == "" && parent == nil && th == nil && cfg.Default != "" && selected != cfg.Default {
+			route.switches = append(route.switches, history.ProfileSwitch{From: cfg.Default, To: selected, Reason: "profile unavailable"})
+		}
+	}
 	name, prof, err := cfg.ResolveForRun(selected)
 	if err != nil && callerMapped != "" {
 		err = fmt.Errorf("default profile for --caller %s: %w", callerMapped, err)
@@ -653,6 +666,7 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 			}
 		}
 		if route.retry {
+			route.from, route.reason = name, reason
 			fmt.Fprintf(stderr, "[offload] %s on %s; trying caller candidate %s\n", reason, name, route.remaining[0])
 		}
 	}
@@ -681,6 +695,9 @@ func activeSessionRun(session string) (live.State, bool) {
 
 func printRun(rec history.Record, logPath string, jsonOutput bool, stdout, stderr io.Writer) int {
 	warning := ""
+	for _, sw := range rec.ProfileSwitches {
+		fmt.Fprintf(stderr, "[offload] 已自动切换 Profile %s → %s (%s)\n", text.OneLine(sw.From), text.OneLine(sw.To), text.OneLine(sw.Reason))
+	}
 	if err := history.Append(logPath, rec); err != nil {
 		warning = " warning=" + text.OneLine("run log not written: "+err.Error())
 	}
@@ -933,7 +950,7 @@ func cmdProfiles(stdout, stderr io.Writer) int {
 	return 0
 }
 
-const defaultUsage = "usage: offload default [profile] | offload default --caller <caller> [profile|--clear|--json|--pool PROFILE ...]"
+const defaultUsage = "usage: offload default [profile] | offload default --caller <caller> [profile|--clear|--json|--pool PROFILE ...|--managed-codex-fallback on|off]"
 
 func cmdDefault(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "--caller" || args[0] == "-caller") {
@@ -960,15 +977,25 @@ func cmdDefault(args []string, stdout, stderr io.Writer) int {
 // the caller follows the global default. Showing, and the output after setting or clearing, is the
 // mapped profile, or the global default when the caller has none.
 func cmdCallerDefault(args []string, stdout, stderr io.Writer) int {
+	managed := len(args) == 3 && args[1] == "--managed-codex-fallback"
 	pool := len(args) >= 3 && args[1] == "--pool"
-	if len(args) < 1 || (len(args) > 2 && !pool) {
+	if len(args) < 1 || (len(args) > 2 && !pool && !managed) {
 		return fail(stderr, errors.New(defaultUsage))
 	}
 	caller, err := config.NormalizeCallerDefaultKey(args[0])
 	if err != nil {
 		return fail(stderr, err)
 	}
-	if pool {
+	if managed {
+		if args[2] != "on" && args[2] != "off" {
+			return fail(stderr, errors.New("expected --managed-codex-fallback on|off"))
+		}
+		if err := config.SetCodexFallback(config.Path(), caller, args[2] == "on"); err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintln(stdout, caller, "managed Codex fallback", args[2])
+		return 0
+	} else if pool {
 		if err := config.SetCandidates(config.Path(), caller, args[2:]); err != nil {
 			return fail(stderr, err)
 		}
@@ -987,7 +1014,7 @@ func cmdCallerDefault(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	if len(args) == 2 && args[1] == "--json" {
-		return printCandidates(caller, stdout, stderr)
+		return printCandidates(cfg, caller, stdout, stderr)
 	}
 	if _, ok := cfg.CallerDefaults[caller]; ok {
 		fmt.Fprintln(stdout, strings.Join(cfg.Candidates(caller), "\n"))

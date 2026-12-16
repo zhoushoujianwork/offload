@@ -10,8 +10,16 @@ import (
 	"path/filepath"
 )
 
+// ProfileSwitch records routing decisions without exposing account credentials.
+type ProfileSwitch struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Reason string `json:"reason"`
+}
+
 // Record is one line of the run log.
 type Record struct {
+	ProfileSwitches  []ProfileSwitch `json:"profile_switches,omitempty"`
 	NativeStderr     string          `json:"native_stderr,omitempty"`
 	NativeCause      error           `json:"-"`
 	NativeExitCode   *int            `json:"native_exit_code,omitempty"`

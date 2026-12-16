@@ -175,10 +175,12 @@ struct ObservationView: View {
                         } label: {
                             taskRow(icon: run.status == "ok" ? "checkmark" : "exclamationmark.circle",
                                     tint: run.status == "ok" ? .monitorAccent : .orange,
-                                    title: run.task, subtitle: "\(run.model) · \(run.projectName) · \(run.ts)", link: true) {
+                                    title: run.task.isEmpty ? "未启动任务" : run.task,
+                                    subtitle: (run.routingNotice ?? [run.model, run.projectName].filter { !$0.isEmpty }.joined(separator: " · ")) + " · " + run.ts,
+                                    link: true) {
                                 Text(run.salvaged ? "已抢救 · " + run.status : run.status)
                             }
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).help(run.routingNotice ?? run.ts)
                     }
                 }
             }
