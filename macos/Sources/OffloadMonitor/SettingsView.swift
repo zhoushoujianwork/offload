@@ -29,6 +29,7 @@ struct ProfilesRetention: Equatable {
 @MainActor
 final class SettingsNavigator: ObservableObject {
     @Published private(set) var tab: SettingsTab
+    @Published var accountID = ""
     private(set) var retention = ProfilesRetention()
 
     init(_ initial: SettingsTab = .offload) { tab = initial }
@@ -83,11 +84,20 @@ struct SettingsView: View {
             ZStack(alignment: .topLeading) {
                 Group {
                     switch tab {
-                    case .offload: OffloadSettingsView(model: offloadSwitch, monitor: monitor)
+                    case .offload, .app:
+                        VStack(spacing: 0) {
+                            Picker("通用", selection: Binding(get: { tab }, set: { select($0) })) {
+                                Text("任务执行").tag(SettingsTab.offload)
+                                Text("应用与更新").tag(SettingsTab.app)
+                            }.labelsHidden().pickerStyle(.segmented).frame(width: 224).padding(.top, 12)
+                            ScrollView {
+                                if tab == .app { AppSettingsView(updates: updates, motion: motion) }
+                                else { OffloadSettingsView(model: offloadSwitch, monitor: monitor) }
+                            }
+                        }
                     case .profiles: Color.clear
-                    case .accounts: AccountsView(accounts: accounts, profiles: profiles, openProfiles: { select(.profiles) })
+                    case .accounts: AccountsView(accounts: accounts, profiles: profiles, openProfiles: { select(.profiles) }, selectedID: $navigator.accountID)
                     case .skills: SkillsSettingsView(skills: skills)
-                    case .app: AppSettingsView(updates: updates, motion: motion)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -135,11 +145,15 @@ struct SettingsTabBar: View {
                     .fixedSize()
                     .help("返回概览")
             }
-            Picker("Settings", selection: $selection) {
-                ForEach(SettingsTab.allCases) { Text(onBack == nil ? $0.rawValue : $0.compactTitle).tag($0) }
+            MonitorSegments(values: [SettingsTab.accounts, .profiles, .skills, .offload],
+                            selection: Binding(get: { selection == .app ? .offload : selection },
+                                               set: { selection = $0 })) { tab in
+                switch tab {
+                case .accounts: return "账号"
+                case .offload, .app: return "通用"
+                default: return tab.compactTitle
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         }
         .padding(12)
     }
@@ -289,7 +303,7 @@ struct ProfilesSettingsView: View {
                     showingOverview = false
                 }
             } else {
-                editor
+                ScrollView { editor }
             }
         }
         .onAppear { profiles.refreshIfStale(); accounts.refreshIfStale(); syncSelection() }

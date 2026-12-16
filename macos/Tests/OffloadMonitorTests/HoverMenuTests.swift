@@ -21,7 +21,7 @@ final class HoverMenuTests: XCTestCase {
             let button = NSRect(x: CGFloat(x), y: screen.maxY, width: 74, height: 24)
             let before = MenuPresentation.overview.frame(anchor: button, visible: screen)
             let after = MenuPresentation.settings.frame(anchor: button, visible: screen)
-            XCTAssertEqual(before.maxY, after.maxY)
+            XCTAssertEqual(before, after)
             XCTAssertLessThan(after.maxY, button.minY)
             XCTAssertTrue(screen.contains(before))
             XCTAssertTrue(screen.contains(after))

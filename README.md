@@ -41,7 +41,7 @@ from the current source with `go install .`.
 
 ### Antigravity CLI
 
-Install `agy` on your PATH. Use `agy login` for an unbound profile or create an isolated account in Settings → 账号管理.
+Install `agy` on your PATH. Use `agy login` for an unbound profile or create an isolated account in 设置 → 账号.
 [Antigravity ACP setup](https://antigravity.google/docs/cli/acp/)
 
 ```sh
@@ -161,7 +161,7 @@ workers a clear task and authorization scope. See [permissions](docs/guide.md#pe
 
 ## 账号管理
 
-在设置 → 账号管理中添加 Codex、Claude 或 AGY 账号，完成官方 CLI 的浏览器授权后，在 Profiles 选择关联账号。名称由 1 至 32 个小写字母、数字和短横线组成，首位不能是短横线。相同平台下的账号名称是稳定标识，可以绑定多个模型。保留空选择即可沿用系统登录。第三方代理仍在 Profiles 管理，支持用 `token_cmd` 从本机钥匙串获取凭证。
+在设置 → 账号中添加 Codex、Claude 或 AGY 账号，完成官方 CLI 的浏览器授权后，在 Profiles 选择关联账号。名称由 1 至 32 个小写字母、数字和短横线组成，首位不能是短横线。相同平台下的账号名称是稳定标识，可以绑定多个模型。保留空选择即可沿用系统登录。第三方代理仍在 Profiles 管理，支持用 `token_cmd` 从本机钥匙串获取凭证。
 
 ```sh
 offload accounts list --json

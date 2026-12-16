@@ -402,3 +402,34 @@ struct ProfileAccountCatalog: Equatable {
         return nil
     }
 }
+
+enum AccountOverview {
+    static func unmanaged(_ profiles: [ProfileEntry], accounts: [ManagedAccount]) -> [ProfileEntry] {
+        profiles.filter { entry in
+            !entry.isClaudeGateway && !accounts.contains { account in
+                account.backend == entry.backend &&
+                ((entry.account ?? entry.codexAccount) == account.name || account.profiles.contains(entry.name))
+            }
+        }
+    }
+
+    static func issue(_ accounts: [ManagedAccount], profiles: [ProfileEntry]) -> (id: String, message: String)? {
+        if let account = accounts.first(where: { $0.parsedStatus.hasLoginIssue }) {
+            return (account.id, "\(account.name) · \(account.parsedStatus.label)")
+        }
+        let enabled = profiles.filter { !$0.isDisabled }
+        for account in accounts where !account.parsedStatus.isDisabled {
+            if let quota = AccountQuotaSummary.forAccount(account, profiles: enabled), quota.hasExhausted {
+                return (account.id, "\(account.name) · \(quota.headline)")
+            }
+        }
+        let exhausted = unmanaged(enabled, accounts: accounts).filter { $0.quota?.status == "exhausted" }
+        guard let first = exhausted.first else {
+            if let stale = accounts.first(where: {
+                !$0.parsedStatus.isDisabled && AccountQuotaSummary.forAccount($0, profiles: enabled)?.hasStale == true
+            }) { return (stale.id, "\(stale.name) · 额度待刷新") }
+            return enabled.contains { $0.quota?.status == "stale" } ? ("", "订阅额度待刷新") : nil
+        }
+        return ("", exhausted.count == 1 ? "\(first.name) · 额度耗尽" : "\(exhausted.count) 个 Profile 额度耗尽")
+    }
+}

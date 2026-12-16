@@ -30,6 +30,40 @@ final class InlineSettingsTests: XCTestCase {
         return try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).count
     }
 
+    func testObservationUsesLiveSnapshotAndSharedPanelGeometry() throws {
+        let (profiles, accounts, _, updates, motion) = try models()
+        let snapshot = try PanelFitTests().snapshot(active: 7, recent: 4, groups: 3, warnings: 2)
+        let model = MonitorModel(testingSnapshot: snapshot)
+        let toggle = OffloadSwitchModel(testing: nil)
+        let root = MonitorPanel(model: model, profiles: profiles, updates: updates, offloadSwitch: toggle,
+                                settings: false, changePage: {}) {
+            ObservationView(model: model, updates: updates, profiles: profiles, accounts: accounts,
+                            offloadSwitch: toggle, motion: motion.header, openAccounts: { _ in })
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let host = NSHostingView(rootView: root)
+            host.appearance = NSAppearance(named: appearance)
+            host.frame = NSRect(origin: .zero, size: MenuPresentation.overview.size)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(host.fittingSize, MenuPresentation.settings.size)
+            XCTAssertGreaterThan(try render(host), 1000)
+        }
+    }
+
+    func testLoginIssuesTakePriorityAndUnmanagedQuotaIsVisible() throws {
+        let (profiles, accounts, _, _, _) = try models()
+        let entries = try XCTUnwrap(profiles.snapshot?.profiles)
+        let managed = try XCTUnwrap(accounts.snapshot?.accounts)
+        XCTAssertTrue(AccountOverview.unmanaged(entries, accounts: managed).isEmpty)
+        var subscription = entries[0]
+        subscription.backend = "agy"
+        subscription.quota = ProfileQuota(status: "exhausted", group: "custom")
+        XCTAssertEqual(AccountOverview.issue(managed, profiles: [subscription])?.id, "claude/personal")
+        XCTAssertEqual(AccountOverview.issue([], profiles: [subscription])?.message, "claude-native · 额度耗尽")
+        subscription.disabled = true
+        XCTAssertNil(AccountOverview.issue([], profiles: [subscription]))
+    }
+
     func testInlineSettingsRendersEveryTabAtFixedSize() throws {
         let (profiles, accounts, skills, updates, motion) = try models()
         for scheme in [ColorScheme.light, .dark] {
