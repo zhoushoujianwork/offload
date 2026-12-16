@@ -177,7 +177,7 @@ struct OffloadCLI {
     static func safeAccountActionFailure(_ action: AccountAction) -> String {
         switch action {
         case .login: return "账号登录未完成，请检查浏览器授权后重试。"
-        case .check: return "账号检测失败，请稍后重试或重新登录。"
+        case .check: return "暂时无法完成账号检测，请稍后重试。"
         case .enable: return "启用账号失败，请稍后重试。"
         case .delete: return "删除失败。请刷新账号，检查默认配置、候选列表、运行中任务及定时任务的引用。"
         case .disable: return "停用账号失败，请稍后重试。"

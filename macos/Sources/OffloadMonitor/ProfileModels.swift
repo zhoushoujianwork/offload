@@ -467,6 +467,13 @@ enum ProfilePresentation {
         if let quota = p.quota { return "\(base) · \(quota.summary)" }
         return base
     }
+    /// The header menu adds the last successful quota update, which the picker leaves to the quota popover.
+    static func menuTitle(_ p: ProfileEntry, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let base = pickerTitle(p)
+        guard !p.isDisabled, !p.isUnavailable, !p.isClaudeGateway,
+              let updated = p.quota?.updatedText(now: now, calendar: calendar) else { return base }
+        return base + " · " + updated + " 更新"
+    }
     static func retestTitle(testing: Bool) -> String { testing ? "Testing…" : "Re-test" }
     static func testing(_ running: Bool) -> String? { running ? "Testing profile…" : nil }
 }

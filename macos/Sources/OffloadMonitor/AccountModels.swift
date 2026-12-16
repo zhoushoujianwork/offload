@@ -283,11 +283,18 @@ struct AccountQuotaSummary: Equatable {
         }
 
         var shortLabel: String {
-            switch quota.status {
-            case "exhausted": return "额度耗尽"
-            case "available": return ProfileQuota.percent(quota.remainingFraction) + " 剩余"
-            case "stale": return "额度待刷新"
-            default: return "额度未知"
+            switch quota.display {
+            case .exhausted: return "额度耗尽"
+            case .remaining(let fraction): return ProfileQuota.percent(fraction) + " 剩余"
+            case .unknown: return "额度未知"
+            }
+        }
+
+        var shortTint: Color {
+            switch quota.display {
+            case .exhausted: return .orange
+            case .remaining: return .monitorAccent
+            case .unknown: return .secondary
             }
         }
     }
@@ -328,13 +335,16 @@ struct AccountQuotaSummary: Equatable {
         return items.isEmpty ? nil : AccountQuotaSummary(items: items)
     }
 
+    /// The last known value of every pool that is not exhausted, cached or fresh. Zero is kept.
     var lowestRemainingFraction: Double? {
-        items.filter { $0.quota.status == "available" }.compactMap { $0.quota.remainingFraction }.min()
+        items.compactMap { item -> Double? in
+            if case .remaining(let fraction) = item.quota.display { return fraction }
+            return nil
+        }.min()
     }
 
-    var hasExhausted: Bool { items.contains { $0.quota.status == "exhausted" } }
-    var allExhausted: Bool { !items.isEmpty && items.allSatisfy { $0.quota.status == "exhausted" } }
-    var hasStale: Bool { items.contains { $0.quota.status == "stale" } }
+    var hasExhausted: Bool { items.contains { $0.quota.display == .exhausted } }
+    var allExhausted: Bool { !items.isEmpty && items.allSatisfy { $0.quota.display == .exhausted } }
 
     var headline: String {
         if allExhausted { return "额度耗尽" }
@@ -343,8 +353,12 @@ struct AccountQuotaSummary: Equatable {
             return hasExhausted ? "部分耗尽 · \(pct)" : pct
         }
         if hasExhausted { return "部分额度耗尽" }
-        if hasStale { return "额度待刷新" }
         return "额度未知"
+    }
+
+    /// Most recent successful update among the pools, as local time with the date once it is not today.
+    func updatedText(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        items.compactMap(\.quota.updatedDate).max().map { ProfileQuota.timeText($0, now: now, calendar: calendar) }
     }
 
     var detailLine: String {
@@ -352,8 +366,8 @@ struct AccountQuotaSummary: Equatable {
     }
 
     var tint: Color {
-        if hasExhausted || hasStale { return .orange }
-        if lowestRemainingFraction != nil { return .green }
+        if hasExhausted { return .orange }
+        if let lowest = lowestRemainingFraction, lowest > 0 { return .green }
         return .secondary
     }
 }
@@ -463,9 +477,6 @@ enum AccountOverview {
         if let first = other.first(where: { $0.quota?.status == "exhausted" }) {
             return ("", "\(first.name) · 额度耗尽")
         }
-        if let stale = accounts.first(where: {
-            !$0.parsedStatus.isDisabled && AccountQuotaSummary.forAccount($0, profiles: enabled)?.hasStale == true
-        }) { return (stale.id, "\(stale.name) · 额度待刷新") }
-        return enabled.contains { $0.quota?.status == "stale" } ? ("", "订阅额度待刷新") : nil
+        return nil
     }
 }
