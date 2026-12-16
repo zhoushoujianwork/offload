@@ -16,17 +16,18 @@ import (
 
 // Profile selects a worker backend and its model/configuration.
 type Profile struct {
-	Disabled        bool     `json:"disabled,omitempty"`
-	UseFor          string   `json:"use_for,omitempty"`
-	Account         string   `json:"account,omitempty"`
-	CodexAccount    string   `json:"codex_account,omitempty"`
-	Aliases         []string `json:"aliases,omitempty"`
-	IdleTimeout     string   `json:"idle_timeout,omitempty"`
-	Backend         string   `json:"backend,omitempty"` // claude (default), codex, or agy
-	BaseURL         string   `json:"base_url"`
-	Model           string   `json:"model"`
-	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
-	ServiceTier     string   `json:"service_tier,omitempty"`
+	ModelPolicy     *ModelPolicy `json:"model_policy,omitempty"`
+	Disabled        bool         `json:"disabled,omitempty"`
+	UseFor          string       `json:"use_for,omitempty"`
+	Account         string       `json:"account,omitempty"`
+	CodexAccount    string       `json:"codex_account,omitempty"`
+	Aliases         []string     `json:"aliases,omitempty"`
+	IdleTimeout     string       `json:"idle_timeout,omitempty"`
+	Backend         string       `json:"backend,omitempty"` // claude (default), codex, or agy
+	BaseURL         string       `json:"base_url"`
+	Model           string       `json:"model"`
+	ReasoningEffort string       `json:"reasoning_effort,omitempty"`
+	ServiceTier     string       `json:"service_tier,omitempty"`
 	// Endpoint is the gateway kind: "cc" (Claude Code proxy) or "llm" (generic LLM gateway); claude backend only, informational.
 	Endpoint string `json:"endpoint,omitempty"`
 	// AuthMode is empty for a gateway profile (base_url plus token or token_cmd) or "native" for a

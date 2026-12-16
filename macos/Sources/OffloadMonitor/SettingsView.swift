@@ -500,6 +500,13 @@ struct ProfilesSettingsView: View {
                     }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 200)
                 }
+                if let entry = draft.original, let policy = entry.modelPolicy {
+                    GridRow {
+                        label("模型策略")
+                        ModelUpdateControls(profiles: profiles, entry: entry, policy: policy)
+                            .disabled(draft.isDirty)
+                    }
+                }
                 GridRow {
                     label("Use for")
                     TextField("optional: tasks this profile suits", text: $draft.useFor).textFieldStyle(.roundedBorder).lineLimit(1)

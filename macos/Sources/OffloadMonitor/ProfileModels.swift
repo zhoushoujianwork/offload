@@ -3,6 +3,7 @@ import Foundation
 // MARK: - `offload profiles --json`
 
 struct ProfileEntry: Codable, Equatable, Identifiable {
+    var modelPolicy: ModelUpdatePolicy? = nil
     var quota: ProfileQuota? = nil
     var lastSuccessAt: String? = nil
     var useFor: String? = nil

@@ -39,6 +39,10 @@ var probeProfile = func(ctx context.Context, path, name string) probeOutcome {
 	if err != nil {
 		return probeOutcome{ErrorKind: "configuration", Message: err.Error()}
 	}
+	return probeSelected(ctx, saved, canonical, p)
+}
+
+func probeSelected(ctx context.Context, saved *config.Config, canonical string, p config.Profile) probeOutcome {
 	// A diagnostic probe deliberately ignores Disabled in memory. The saved switch is untouched.
 	cfg := execution.Config{ProfileName: canonical, Profile: execution.Profile{
 		Backend: p.Backend, BaseURL: p.BaseURL, Model: p.Model, ReasoningEffort: p.ReasoningEffort,
