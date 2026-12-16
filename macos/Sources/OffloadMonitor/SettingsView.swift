@@ -3,12 +3,41 @@ import SwiftUI
 enum SettingsTab: String, CaseIterable, Identifiable {
     case offload = "Offload", profiles = "Profiles", accounts = "账号管理", skills = "Agent skills", app = "App"
     var id: String { rawValue }
+
+    /// Shorter segment label for the inline header, which shares its row with the back button.
+    var compactTitle: String {
+        switch self {
+        case .skills: return "Skills"
+        default: return rawValue
+        }
+    }
+}
+
+/// Decides whether the Profiles tab stays mounted (hidden) after the user leaves it, so unsaved edits survive.
+struct ProfilesRetention: Equatable {
+    private(set) var keep = false
+
+    func mounted(on tab: SettingsTab) -> Bool { tab == .profiles || keep }
+
+    /// Re-evaluated only when leaving Profiles; a hidden form is never unmounted, so no edit can be dropped.
+    mutating func move(from old: SettingsTab, to new: SettingsTab, dirty: Bool, busy: Bool) {
+        if old == .profiles && new != .profiles { keep = dirty || busy }
+    }
 }
 
 /// Lets other windows open Settings on a given tab without rebuilding it (edits in progress stay).
 @MainActor
 final class SettingsNavigator: ObservableObject {
-    @Published var requested: SettingsTab?
+    @Published private(set) var tab: SettingsTab
+    private(set) var retention = ProfilesRetention()
+
+    init(_ initial: SettingsTab = .offload) { tab = initial }
+
+    func select(_ target: SettingsTab, profiles: ProfilesModel) {
+        guard target != tab else { return }
+        retention.move(from: tab, to: target, dirty: profiles.hasUnsavedEdits, busy: profiles.busy)
+        tab = target
+    }
 }
 
 enum SettingsLayout {
@@ -16,7 +45,7 @@ enum SettingsLayout {
     static let height: CGFloat = 640
 }
 
-/// The native Settings window. Fixed size; every tab is laid out to fit without scrolling.
+/// The settings page shares the status panel with the overview.
 struct SettingsView: View {
     @ObservedObject var profiles: ProfilesModel
     @ObservedObject var accounts: AccountsModel
@@ -26,13 +55,15 @@ struct SettingsView: View {
     @ObservedObject var offloadSwitch: OffloadSwitchModel
     @ObservedObject var monitor: MonitorModel
     @ObservedObject var navigator: SettingsNavigator
-    @State var tab: SettingsTab
-
+    private var tab: SettingsTab { navigator.tab }
+    /// Set when Settings is shown inline (status item panel): adds a back button to the tab row.
+    var onBack: (() -> Void)?
     @MainActor
     init(profiles: ProfilesModel, skills: AgentSkillsModel, updates: UpdateManager, motion: MotionController,
          accounts: AccountsModel? = nil, offloadSwitch: OffloadSwitchModel? = nil, monitor: MonitorModel? = nil,
-         tab: SettingsTab = .offload, navigator: SettingsNavigator? = nil) {
-        self.navigator = navigator ?? SettingsNavigator()
+         tab: SettingsTab = .offload, navigator: SettingsNavigator? = nil, onBack: (() -> Void)? = nil) {
+        self.onBack = onBack
+        self.navigator = navigator ?? SettingsNavigator(tab)
         self.profiles = profiles
         self.accounts = accounts ?? AccountsModel(testingSnapshot: nil)
         self.skills = skills
@@ -41,36 +72,76 @@ struct SettingsView: View {
         // Headless callers pass neither; the App always passes all.
         self.offloadSwitch = offloadSwitch ?? OffloadSwitchModel(testing: nil)
         self.monitor = monitor ?? MonitorModel(testingSnapshot: nil)
-        _tab = State(initialValue: tab)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Settings", selection: $tab) {
-                ForEach(SettingsTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(12)
+            SettingsTabBar(selection: Binding(get: { tab }, set: { select($0) }), onBack: onBack.map { back in
+                { endTextEditing(); back() }
+            })
             Divider()
-            Group {
-                switch tab {
-                case .offload: OffloadSettingsView(model: offloadSwitch, monitor: monitor)
-                case .profiles: ProfilesSettingsView(profiles: profiles, accounts: accounts, openAccounts: { tab = .accounts })
-                case .accounts: AccountsView(accounts: accounts, profiles: profiles, openProfiles: { tab = .profiles })
-                case .skills: SkillsSettingsView(skills: skills)
-                case .app: AppSettingsView(updates: updates, motion: motion)
+            ZStack(alignment: .topLeading) {
+                Group {
+                    switch tab {
+                    case .offload: OffloadSettingsView(model: offloadSwitch, monitor: monitor)
+                    case .profiles: Color.clear
+                    case .accounts: AccountsView(accounts: accounts, profiles: profiles, openProfiles: { select(.profiles) })
+                    case .skills: SkillsSettingsView(skills: skills)
+                    case .app: AppSettingsView(updates: updates, motion: motion)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // Stable position: switching tabs hides the form instead of rebuilding it, so drafts survive.
+                if navigator.retention.mounted(on: tab) {
+                    let active = tab == .profiles
+                    ProfilesSettingsView(profiles: profiles, accounts: accounts, openAccounts: { select(.accounts) },
+                                         isActive: active)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .opacity(active ? 1 : 0)
+                        .allowsHitTesting(active)
+                        .disabled(!active) // also silences the hidden Save keyboard shortcut
+                        .accessibilityHidden(!active)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(width: SettingsLayout.width, height: SettingsLayout.height)
         .font(.system(size: 12))
-        .onReceive(navigator.$requested) { requested in
-            guard let requested else { return }
-            tab = requested
-            navigator.requested = nil
+    }
+
+    /// Every tab change goes through here so retention is decided in the same update as the switch.
+    private func select(_ new: SettingsTab) {
+        guard new != tab else { return }
+        if tab == .profiles { endTextEditing() }
+        navigator.select(new, profiles: profiles)
+    }
+
+    /// A hidden text field must not keep the keyboard; ending editing keeps the typed value in the draft.
+    private func endTextEditing() {
+        guard let window = NSApp?.keyWindow, window.firstResponder is NSText else { return }
+        window.makeFirstResponder(nil)
+    }
+}
+
+/// Segmented tab row; inline mode puts a compact back button on the same row.
+struct SettingsTabBar: View {
+    @Binding var selection: SettingsTab
+    var onBack: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let onBack {
+                Button(action: onBack) { Label("返回概览", systemImage: "chevron.left") }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("返回概览")
+            }
+            Picker("Settings", selection: $selection) {
+                ForEach(SettingsTab.allCases) { Text(onBack == nil ? $0.rawValue : $0.compactTitle).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
         }
+        .padding(12)
     }
 }
 
@@ -181,6 +252,8 @@ struct ProfilesSettingsView: View {
     @ObservedObject var profiles: ProfilesModel
     @ObservedObject var accounts: AccountsModel
     var openAccounts: (() -> Void)?
+    /// False while Settings keeps this form mounted but hidden behind another tab.
+    var isActive: Bool
     @State private var showingOverview = true
     @State private var confirmBack = false
     @State private var creating = false
@@ -194,10 +267,12 @@ struct ProfilesSettingsView: View {
     @State private var confirmingDelete = false
     @State private var deleteTarget: ProfileEntry?
 
-    init(profiles: ProfilesModel, accounts: AccountsModel? = nil, initialDraft: ProfileDraft = .new(), openAccounts: (() -> Void)? = nil) {
+    init(profiles: ProfilesModel, accounts: AccountsModel? = nil, initialDraft: ProfileDraft = .new(), openAccounts: (() -> Void)? = nil,
+         isActive: Bool = true) {
         self.profiles = profiles
         self.accounts = accounts ?? AccountsModel(testingSnapshot: nil)
         self.openAccounts = openAccounts
+        self.isActive = isActive
         _showingOverview = State(initialValue: initialDraft.isNew)
         _draft = State(initialValue: initialDraft)
         _selection = State(initialValue: initialDraft.isNew ? "" : initialDraft.name)
@@ -221,7 +296,13 @@ struct ProfilesSettingsView: View {
         .onChange(of: profiles.snapshot) { _ in
             if !showingOverview { syncSelection() }
         }
-        .onChange(of: draft) { _ in profiles.hasUnsavedEdits = draft.isDirty }
+        // Coming back to a retained form refreshes like a fresh appearance would; sync never drops dirty input.
+        .onChange(of: isActive) { active in
+            if active { profiles.refreshIfStale(); accounts.refreshIfStale(); syncSelection() }
+        }
+        .onChange(of: draft) { _ in
+            profiles.hasUnsavedEdits = draft.isDirty
+        }
         .alert("放弃未保存的修改？", isPresented: $confirmBack) {
             Button("放弃修改", role: .destructive) { backToOverview() }
             Button("继续编辑", role: .cancel) {}

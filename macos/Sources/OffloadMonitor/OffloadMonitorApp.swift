@@ -1,17 +1,14 @@
 import SwiftUI
 
-struct OffloadMonitorApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    private let state = AppState.shared
-
-    var body: some Scene {
-        MenuBarExtra {
-            PopoverView(model: state.model, updates: state.updates, profiles: state.profiles, motion: state.motion, offloadSwitch: state.offloadSwitch)
-        } label: {
-            MenuBarLabel(model: state.model, updates: state.updates, motion: state.motion.menuBar)
-        }
-        .menuBarExtraStyle(.window)
-        .commands { MonitorCommands() }
+/// The status item is hosted by AppKit so hover can preview without activating the app.
+@MainActor
+enum OffloadMonitorApp {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 

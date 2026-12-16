@@ -16,8 +16,7 @@ final class AppState {
     let chats: ChatStore
     let motion: MotionController
     private var chatWindow: NSWindow?
-    private var settingsWindow: NSWindow?
-    private let settingsNavigator = SettingsNavigator()
+    private(set) lazy var menu = HoverMenu(state: self)
     private var window: NSWindow?
     private var auxWindows: [String: NSWindow] = [:]
 
@@ -51,7 +50,7 @@ final class AppState {
                              drafts: chats.all.contains { !$0.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
                              unsavedReplies: chats.all.contains { $0.hasUnpersistedResponse },
                              profileEdits: profiles.hasUnsavedEdits,
-                             settingsBusy: profiles.busy || accounts.busy || skills.busy || settingsWindow?.isVisible == true || NSApp.modalWindow != nil)
+                             settingsBusy: profiles.busy || accounts.busy || skills.busy || menu.showingSettings || NSApp.modalWindow != nil)
     }
 
     /// Shows the dashboard window, creating it on first use. Closing it leaves the menu bar app running.
@@ -66,6 +65,7 @@ final class AppState {
             w.center()
             window = w
         }
+        menu.dismiss()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -85,6 +85,7 @@ extension AppState {
             w.center()
             chatWindow = w
         }
+        menu.dismiss()
         NSApp.activate(ignoringOtherApps: true)
         chatWindow?.makeKeyAndOrderFront(nil)
     }
@@ -106,28 +107,13 @@ extension AppState {
         Task { await history.reload() }
     }
 
-    /// The Settings window is created once, so edits in progress survive closing and reopening it.
+    /// All entry points, including commands issued from Chat, use the same menu.
     func showSettings(tab: SettingsTab? = nil) {
-        if settingsWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView(profiles: profiles, skills: skills, updates: updates, motion: motion, accounts: accounts, offloadSwitch: offloadSwitch, monitor: model, tab: tab ?? .offload, navigator: settingsNavigator))
-            let w = NSWindow(contentViewController: hosting)
-            w.title = "Offload Monitor Settings"
-            w.styleMask = [.titled, .closable]
-            w.setContentSize(NSSize(width: SettingsLayout.width, height: SettingsLayout.height))
-            w.isReleasedWhenClosed = false
-            w.center()
-            settingsWindow = w
-        } else {
-            profiles.refreshIfStale()
-            accounts.refreshIfStale()
-        }
+        profiles.refreshIfStale()
+        accounts.refreshIfStale()
         offloadSwitch.refresh()
-        if let tab {
-            settingsNavigator.requested = tab
-            if tab == .app { updates.cliInstalls.startRefresh() }
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        if tab == .app { updates.cliInstalls.startRefresh() }
+        menu.settings(tab)
     }
 
     /// Opens (or refreshes) a secondary window. The main panel never scrolls, so anything long lives here.
@@ -146,6 +132,7 @@ extension AppState {
             w.center()
         }
         w.title = title
+        menu.dismiss()
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
     }
@@ -185,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            AppState.shared.menu.install()
             AppState.shared.updates.startLocalObservation()
             if LaunchPolicy.shouldShowDashboard(arguments: CommandLine.arguments, prefs: Preferences()) {
                 AppState.shared.showDashboard()
@@ -194,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            AppState.shared.menu.stop()
             AppState.shared.profiles.stopPolling()
             AppState.shared.offloadSwitch.stopPolling()
         }

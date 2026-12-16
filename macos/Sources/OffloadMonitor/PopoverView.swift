@@ -269,7 +269,7 @@ struct ProfileMenu: View {
                     Text("OFFLOAD_PROFILE overrides the saved default").font(.caption)
                 }
                 Divider()
-                Button("Profile settings…") { AppState.shared.showSettings() }
+                Button("Profile settings") { AppState.shared.showSettings(tab: .profiles) }
             } else {
                 Text(profiles.loadError ?? "Loading profiles…")
                 Button("Retry") { profiles.refresh() }
