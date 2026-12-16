@@ -69,6 +69,8 @@ usage:
   offload profiles --json --refresh-quota   refresh native AGY subscription usage
   offload profile models <profile> [--json]
                                 discover model IDs to pass to -m for a single run
+  offload profile upgrade [--due | NAME [fixed|family|recommended|rollback]]
+                                check model catalogs and verify upgrades (may incur charges)
   offload default [profile]     show or set the saved default profile
   offload default --caller ID [profile|--clear]
   offload default --caller ID --managed-codex-fallback on|off
@@ -450,6 +452,9 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 			if parent != nil {
 				previous = *parent
 			}
+			if *model == "" && previous.Model != "" && previous.Profile == name && len(prof.Policy().History) > 0 {
+				prof.Model = previous.Model
+			}
 			if previous.Account != prof.Account && (previous.Account != "" || prof.Account != "") {
 				return failRun(errors.New("resume requires the original managed account; restore the profile binding"))
 			}
@@ -611,12 +616,19 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	}
 	rec.ProfileAlias, rec.Transcript = profileAlias, transcriptState
 	authLost := false
-	if rec.Status != "ok" && o.Profile.AccountID() != "" {
+	rolledBack := false
+	if rec.Status != "ok" && o.Resume == "" && *model == "" {
+		rolledBack = rollbackRejectedModel(config.Path(), name, o.Profile, rec.ErrorKind, rec.Error+"\n"+rec.Result)
+		if rolledBack {
+			fmt.Fprintf(stderr, "[offload] %s 模型不可用，后续任务已回退到 %s\n", name, o.Profile.Policy().Previous(o.Profile.Model))
+		}
+	}
+	if rec.Status != "ok" && !rolledBack && o.Profile.AccountID() != "" {
 		if _, category := config.ClassifyFailure(rec.ErrorKind, rec.Error+"\n"+rec.Result); category == "authentication failed" {
 			authLost = noteAuthFailure(o.Profile, started)
 		}
 	}
-	if rec.Status != "ok" && !authLost {
+	if rec.Status != "ok" && !authLost && !rolledBack {
 		recordRunFailure(config.Path(), rec.Profile, rec.ErrorKind, rec.Error+"\n"+rec.Result)
 	} else if rec.Status == "ok" {
 		recordRunSuccess(config.Path(), o, time.Now())

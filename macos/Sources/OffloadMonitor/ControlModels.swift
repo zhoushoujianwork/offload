@@ -85,10 +85,46 @@ final class ProfilesModel: ObservableObject {
     }
 
     /// Reload first, then test unchecked gateways and overdue unavailable profiles. Owned by AppState, not Settings.
+    @Published private(set) var updatingModels = false
+    private var modelControl: ProcessControl?
+    private var nextModelPoll = Date.distantPast
+    private var pendingLogins = Set<[String]>()
+
+    func checkAfterLogin(_ backend: String, _ account: String) {
+        pendingLogins.insert([backend, account])
+        nextModelPoll = .distantPast
+    }
+
+    func updateModels(_ arguments: [String], automatic: Bool = false) async {
+        guard let cli, !updatingModels, !busy, !Task.isCancelled else { return }
+        let checks = arguments.count == 1 || automatic
+        if checks && checksBlocked() { return }
+        let control = ProcessControl(intGrace: 1, termGrace: 1)
+        updatingModels = true
+        modelControl = control
+        defer { updatingModels = false; modelControl = nil }
+        do {
+            _ = try await cli.run(["profile", "upgrade"] + arguments, control: control, commandTimeout: 900)
+        } catch {
+            if !automatic && !control.isCancelled { actionError = message(error) }
+        }
+        if !Task.isCancelled { _ = await reload() }
+    }
+
     func pollRecovery() async {
         guard await reload(), !Task.isCancelled else { return }
         await refreshQuota(automatic: true)
         await testUnavailable(automatic: true)
+        guard !checksBlocked(), !busy, !updatingModels, !Task.isCancelled, now() >= nextModelPoll else { return }
+        if let login = pendingLogins.first {
+            pendingLogins.remove(login)
+            await updateModels(["--login"] + login, automatic: true)
+        } else if snapshot?.profiles.contains(where: {
+            !$0.isDisabled && !$0.isUnavailable && $0.modelPolicy?.due(at: now()) == true
+        }) == true {
+            nextModelPoll = now().addingTimeInterval(300)
+            await updateModels(["--due"], automatic: true)
+        }
     }
 
     // Login is strictly user initiated. This timer asks the CLI for silent checks only.
@@ -164,6 +200,7 @@ final class ProfilesModel: ObservableObject {
     }
 
     func cancelTests() {
+        modelControl?.cancel()
         batchCancelled = true
         batchTask?.cancel()
         testControl?.cancel()
@@ -402,6 +439,7 @@ final class ProfilesModel: ObservableObject {
                 guard let self else { return }
                 self.accountLoginRunning = false
                 self.accountLoginProcess = nil
+                if finished.terminationStatus == 0 { self.checkAfterLogin("codex", name) }
                 if finished.terminationStatus != 0 { self.actionError = "Account sign-in did not complete. Try again or import an existing sign-in." }
                 _ = await self.reload()
             }

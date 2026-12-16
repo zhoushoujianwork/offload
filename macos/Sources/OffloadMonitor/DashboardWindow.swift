@@ -29,6 +29,7 @@ final class AppState {
         history = HistoryModel(cli: cli)
         motion = MotionController(monitor: model)
         chats = ChatStore(env: ChatEnv(cli: cli, profiles: profiles, monitor: model, history: history, offloadSwitch: offloadSwitch))
+        accounts.onLogin = { [weak profiles] backend, name in profiles?.checkAfterLogin(backend, name) }
         accounts.onDidChangeAccounts = { [weak profiles] in profiles?.refresh() }
         // Profile checks are real model calls: none start while Offload is off, and a running batch stops at once.
         profiles.checksBlocked = { [offloadSwitch] in offloadSwitch.isOff }

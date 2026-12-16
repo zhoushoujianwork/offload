@@ -153,6 +153,23 @@ manual checks make a small real model request and may incur a charge. The manual
 batch checks unavailable profiles only. Unchecked gateways remain eligible
 after verified choices in an unpinned caller pool.
 
+### 模型自动升级
+
+在 Profile 编辑页选择固定版本、同系列最新版或官方推荐，策略立即保存。已绑定托管账号的现有和新增 Profile 默认跟随同系列，显式固定的设置优先。系统登录和第三方代理默认固定。
+
+App 在启动时检查到期项，每六小时检查一次，账号登录成功后也会检查对应 Profile。总开关关闭、账号停用或 Profile 不可用时跳过。同一批次按账号共用动态模型目录。自动升级仅接受明确带版本号且系列前后缀一致的稳定模型，按数字比较版本。官方推荐仅采用后端明确提供的默认项。目录不明确时保留现状。检查新版本会用原配置发出最小真实请求，可能计费。
+
+新任务使用验证后的版本，续接有记录的会话沿用原模型。模型权限、模型不存在或不兼容参数导致的新任务失败会触发后续任务回退，不重放失败任务。额度耗尽沿用原路由。历史菜单保留最近 15 次变动，回退后暂停该版本。
+
+```sh
+offload profile upgrade --due
+offload profile upgrade NAME family
+offload profile upgrade NAME recommended
+offload profile upgrade NAME fixed
+offload profile upgrade NAME
+offload profile upgrade NAME rollback
+```
+
 ### Subscription usage
 
 For an AGY profile, click the quota badge in Settings → Profiles to see the

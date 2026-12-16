@@ -250,6 +250,11 @@ struct ProfileMenu: View {
                     Button("Retry") { profiles.refresh() }
                     Divider()
                 }
+                if let recent = s.profiles.compactMap({ $0.modelPolicy?.history?.last }).max(by: { $0.at < $1.at }),
+                   let date = ModelUpdatePolicy.date(recent.at), Date().timeIntervalSince(date) < 86400 {
+                    Label(recent.summary, systemImage: "arrow.triangle.2.circlepath")
+                    Divider()
+                }
                 Text("Used for new runs").font(.caption)
                 ForEach(s.profiles) { p in
                     Button {

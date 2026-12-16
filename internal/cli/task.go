@@ -198,6 +198,10 @@ func resumeTask(id string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(stderr, err)
 		}
+		if execution.ProfileFingerprint(cfg) != m.ProfileFingerprint && m.Model != "" {
+			// A model upgrade may account for the difference. Still verify every field against the saved digest.
+			cfg.Profile.Model = m.Model
+		}
 		if execution.ProfileFingerprint(cfg) != m.ProfileFingerprint {
 			return fail(stderr, errors.New("original profile configuration changed; restore it before resuming"))
 		}

@@ -25,21 +25,22 @@ const (
 
 // profileEntry is one profile in the machine-readable list. It never carries token or token_cmd.
 type profileEntry struct {
-	AccountDisabled bool        `json:"account_disabled,omitempty"`
-	Quota           *quota.Info `json:"quota,omitempty"`
-	Disabled        bool        `json:"disabled"`
-	UseFor          string      `json:"use_for"`
-	Account         string      `json:"account,omitempty"`
-	CodexAccount    string      `json:"codex_account"`
-	Name            string      `json:"name"`
-	Backend         string      `json:"backend"`
-	BaseURL         string      `json:"base_url"`
-	BaseURLRedacted bool        `json:"base_url_redacted"`
-	Model           string      `json:"model"`
-	Endpoint        string      `json:"endpoint"`
-	ReasoningEffort string      `json:"reasoning_effort"`
-	ServiceTier     string      `json:"service_tier"`
-	AuthMode        string      `json:"auth_mode"`
+	ModelPolicy     *config.ModelPolicy `json:"model_policy,omitempty"`
+	AccountDisabled bool                `json:"account_disabled,omitempty"`
+	Quota           *quota.Info         `json:"quota,omitempty"`
+	Disabled        bool                `json:"disabled"`
+	UseFor          string              `json:"use_for"`
+	Account         string              `json:"account,omitempty"`
+	CodexAccount    string              `json:"codex_account"`
+	Name            string              `json:"name"`
+	Backend         string              `json:"backend"`
+	BaseURL         string              `json:"base_url"`
+	BaseURLRedacted bool                `json:"base_url_redacted"`
+	Model           string              `json:"model"`
+	Endpoint        string              `json:"endpoint"`
+	ReasoningEffort string              `json:"reasoning_effort"`
+	ServiceTier     string              `json:"service_tier"`
+	AuthMode        string              `json:"auth_mode"`
 	// ToolRestrictions reports whether -allowed-tools, -disallowed-tools and -tools-disabled are
 	// enforced by this profile's backend.
 	ToolRestrictions bool `json:"tool_restrictions"`
@@ -132,7 +133,8 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 	for _, n := range names {
 		p := cfg.Profiles[n]
 		base, redacted := safeBaseURL(p.BaseURL)
-		entry := profileEntry{Account: p.Account, CodexAccount: p.CodexAccount, Name: n, Backend: p.BackendName(), BaseURL: base,
+		policy := p.Policy()
+		entry := profileEntry{ModelPolicy: &policy, Account: p.Account, CodexAccount: p.CodexAccount, Name: n, Backend: p.BackendName(), BaseURL: base,
 			BaseURLRedacted: redacted, Model: p.Model, Endpoint: p.Endpoint, UseFor: p.UseFor,
 			ReasoningEffort: p.ReasoningEffort, ServiceTier: p.ServiceTier, AuthMode: authMode(p),
 			ToolRestrictions: p.SupportsToolRestrictions()}.withAvailability(p)
@@ -442,6 +444,9 @@ func applyProfileRequest(p config.Profile, req profileSaveRequest) (config.Profi
 // cmdProfile handles `offload profile save --json`. Creating selects the new profile as default
 // (SaveProfile semantics); editing keeps the saved default. Names are exact and immutable.
 func cmdProfile(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "upgrade" {
+		return cmdUpgrade(args[1:], stdout, stderr)
+	}
 	if len(args) >= 1 && args[0] == "models" {
 		return cmdProfileModels(args[1:], stdout, stderr)
 	}
@@ -474,6 +479,15 @@ func cmdProfile(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	profile, err := applyProfileRequest(base, req)
 	if err != nil {
 		return fail(stderr, safeSaveError(err))
+	}
+	if !req.Create && (profile.Model != base.Model || profileFingerprint(req.Name, base) != profileFingerprint(req.Name, profile)) {
+		// A changed backend or binding must not inherit the previous account's automatic enrollment.
+		mode := base.Policy().Mode
+		if profile.BackendName() != base.BackendName() || profile.AccountID() != base.AccountID() || isThirdPartyClaudeGateway(profile) != isThirdPartyClaudeGateway(base) {
+			profile.ModelPolicy = nil
+			mode = profile.Policy().Mode
+		}
+		profile.ModelPolicy = &config.ModelPolicy{Mode: mode}
 	}
 	if req.disabledOnly() {
 		err = config.SetProfileDisabled(path, req.Name, *req.Disabled)

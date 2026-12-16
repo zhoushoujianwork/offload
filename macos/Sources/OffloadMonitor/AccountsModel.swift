@@ -23,6 +23,7 @@ final class AccountsModel: ObservableObject {
     @Published private(set) var activeLogin: ActiveLogin?
 
     /// Notifies peer models (such as `ProfilesModel`) after any account mutation without blocking.
+    var onLogin: ((String, String) -> Void)?
     var onDidChangeAccounts: (() -> Void)?
 
     private let cli: OffloadCLI?
@@ -210,6 +211,7 @@ final class AccountsModel: ObservableObject {
 
         _ = await reload()
         onDidChangeAccounts?()
+        if succeeded && !wasCancelled { onLogin?(backend, name) }
         return succeeded && !wasCancelled
     }
 
