@@ -39,7 +39,7 @@ struct ProfileQuota: Codable, Equatable {
     }
 }
 
-/// Keep the fixed-size settings window independent of the number of windows.
+/// Keep the settings page independent of the number of windows.
 struct QuotaButton: View {
     let entry: ProfileEntry
     @ObservedObject var profiles: ProfilesModel

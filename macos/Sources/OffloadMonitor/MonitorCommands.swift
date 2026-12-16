@@ -1,22 +1,47 @@
 import SwiftUI
 
 /// Standard shortcuts are available while an Offload window or panel is active, never globally.
-struct MonitorCommands: Commands {
-    var body: some Commands {
-        CommandGroup(replacing: .newItem) {
-            Button("New Chat") { AppState.shared.newChat() }.keyboardShortcut("n")
-            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
+@MainActor
+final class MonitorCommands: NSObject {
+    func install() {
+        let bar = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let item = NSMenuItem()
+            bar.addItem(item)
+            let menu = NSMenu(title: title)
+            item.submenu = menu
+            return menu
         }
-        CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { AppState.shared.showSettings() }.keyboardShortcut(",")
+        let app = submenu("Offload Monitor")
+        func command(_ title: String, _ selector: Selector, _ key: String, shift: Bool = false) {
+            let item = app.addItem(withTitle: title, action: selector, keyEquivalent: key)
+            item.target = self
+            item.keyEquivalentModifierMask = shift ? [.command, .shift] : [.command]
         }
-        CommandGroup(after: .appInfo) {
-            Button("Dashboard") { AppState.shared.showDashboard() }.keyboardShortcut("d", modifiers: [.command, .shift])
-            Button("Conversation History") { AppState.shared.browseHistory() }.keyboardShortcut("h", modifiers: [.command, .shift])
-            Button("Refresh Data") { AppState.shared.model.refreshNow() }.keyboardShortcut("r")
-            Button("Check for Updates…") { AppState.shared.reviewUpdate() }.keyboardShortcut("u", modifiers: [.command, .shift])
+        command("Settings", #selector(settings), ",")
+        command("New Chat", #selector(chat), "n")
+        command("Dashboard", #selector(dashboard), "d", shift: true)
+        command("Conversation History", #selector(history), "h", shift: true)
+        command("Refresh Data", #selector(refresh), "r")
+        command("Check for Updates…", #selector(update), "u", shift: true)
+        command("Close", #selector(close), "w")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit Offload Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edit = submenu("Edit")
+        for (title, action, key) in [("Undo","undo:","z"), ("Redo","redo:","Z"), ("Cut","cut:","x"),
+                                     ("Copy","copy:","c"), ("Paste","paste:","v"), ("Select All","selectAll:","a")] {
+            edit.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
         }
+        NSApp.mainMenu = bar
     }
+
+    @objc private func settings() { AppState.shared.showSettings() }
+    @objc private func chat() { AppState.shared.newChat() }
+    @objc private func dashboard() { AppState.shared.showDashboard() }
+    @objc private func history() { AppState.shared.browseHistory() }
+    @objc private func refresh() { AppState.shared.model.refreshNow() }
+    @objc private func update() { AppState.shared.reviewUpdate() }
+    @objc private func close() { NSApp.keyWindow?.performClose(nil) }
 }
 
 extension AppState {
