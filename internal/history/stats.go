@@ -70,18 +70,19 @@ type StatsGroup struct {
 // nil here: its recorded accounting is incomplete and may hold session totals, so it is not a
 // reliable full-run figure.
 type RecentRun struct {
-	RunID    string      `json:"run_id,omitempty"`
-	Caller   string      `json:"caller"`
-	TS       string      `json:"ts"`
-	Status   string      `json:"status"`
-	Dir      string      `json:"dir"`
-	Task     string      `json:"task"`
-	Session  string      `json:"session"`
-	Model    string      `json:"model"`
-	CostUSD  *float64    `json:"cost_usd"`
-	Usage    *TokenUsage `json:"usage"`
-	Result   string      `json:"result"`
-	Salvaged bool        `json:"salvaged"`
+	ProfileSwitches []ProfileSwitch `json:"profile_switches,omitempty"`
+	RunID           string          `json:"run_id,omitempty"`
+	Caller          string          `json:"caller"`
+	TS              string          `json:"ts"`
+	Status          string          `json:"status"`
+	Dir             string          `json:"dir"`
+	Task            string          `json:"task"`
+	Session         string          `json:"session"`
+	Model           string          `json:"model"`
+	CostUSD         *float64        `json:"cost_usd"`
+	Usage           *TokenUsage     `json:"usage"`
+	Result          string          `json:"result"`
+	Salvaged        bool            `json:"salvaged"`
 	// TerminationClass is canceled, interrupted or killed when the worker ended without a result.
 	TerminationClass string `json:"termination_class,omitempty"`
 	// ToolRestriction is "not_enforced" for a run that ignored its requested tool restriction.
@@ -468,7 +469,7 @@ func Aggregate(rs []Record, period string, now time.Time) (Stats, error) {
 	})
 	for i := 0; i < len(in) && i < RecentLimit; i++ {
 		r := in[i].r
-		st.Recent = append(st.Recent, RecentRun{RunID: r.RunID, Caller: CallerOrUnspecified(r.Caller), TS: r.TS, Status: r.Status, Dir: r.Dir, Task: r.Task,
+		st.Recent = append(st.Recent, RecentRun{ProfileSwitches: r.ProfileSwitches, RunID: r.RunID, Caller: CallerOrUnspecified(r.Caller), TS: r.TS, Status: r.Status, Dir: r.Dir, Task: r.Task,
 			Session: r.Session, Model: r.Model, CostUSD: runCost(r), Usage: runUsage(r),
 			Result: boundResult(r.Result), Salvaged: r.Salvaged, TerminationClass: r.TerminationClass(), ToolRestriction: r.ToolRestriction})
 	}

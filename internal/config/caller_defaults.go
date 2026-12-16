@@ -167,6 +167,9 @@ func ClearCallerDefault(path, caller string) error {
 		return nil
 	}
 	delete(defaults, key)
+	if err := setCodexFallback(fields, key, false); err != nil {
+		return err
+	}
 	if err := setFallbacks(fields, key, nil); err != nil {
 		return err
 	}
@@ -239,4 +242,44 @@ func setFallbacks(fields map[string]json.RawMessage, key string, refs []string) 
 	raw, err := json.Marshal(m)
 	fields["caller_fallbacks"] = raw
 	return err
+}
+
+// SetCodexFallback grants one mapped caller access to fresh managed Codex
+// accounts after its own candidates are exhausted. Clearing the caller revokes it.
+func SetCodexFallback(path, caller string, enabled bool) error {
+	key, err := NormalizeCallerDefaultKey(caller)
+	if err != nil {
+		return err
+	}
+	fields, err := modeSettings(path)
+	if err != nil {
+		return err
+	}
+	var defaults map[string]string
+	if enabled && (json.Unmarshal(fields["caller_defaults"], &defaults) != nil || defaults[key] == "") {
+		return errors.New("set a caller default first")
+	}
+	if err = setCodexFallback(fields, key, enabled); err != nil {
+		return err
+	}
+	return writeSettings(path, fields)
+}
+
+func setCodexFallback(fields map[string]json.RawMessage, key string, enabled bool) error {
+	const field = "caller_codex_fallback"
+	flags := map[string]bool{}
+	if raw, ok := fields[field]; ok && (json.Unmarshal(raw, &flags) != nil || flags == nil) {
+		return errors.New("invalid caller_codex_fallback")
+	}
+	if enabled {
+		flags[key] = true
+	} else {
+		delete(flags, key)
+	}
+	if len(flags) == 0 {
+		delete(fields, field)
+	} else {
+		fields[field], _ = json.Marshal(flags)
+	}
+	return nil
 }

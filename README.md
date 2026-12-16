@@ -116,6 +116,24 @@ result goes to stdout. Exhaustion returns a nonzero exit and `quota_exhausted`.
 A terminal AGY quota warning counts even when ACP ends normally, including a
 third-party usage limit. A new invocation can try a replenished pool again.
 
+For a new caller-routed task, an unavailable preferred candidate is skipped.
+To allow a caller to use managed Codex accounts when its configured pool has no
+usable candidates, open **Profiles → Caller defaults → Pool** or run
+`offload default --caller codex --managed-codex-fallback on`. Use `off` to
+revoke access. Clearing the mapping also revokes access. This opt-in includes
+future managed Codex accounts with an enabled, usable profile. The CLI requires
+a ready login and a fresh positive balance across all windows. It orders accounts
+by remaining fraction, taking one profile per account and breaking ties by name.
+System logins and third-party gateways are excluded from this extra selection.
+The caller's JSON candidate list shows reserves only when needed.
+
+A switch prints the original profile, actual profile and reason to stderr and
+adds `profile_switches` to the JSON result and recent history. Plain stdout stays
+the worker's report. Explicit profile or model pins, environment overrides,
+resumes, threads and event-file runs keep their existing routing. A help request
+exits successfully and creates no run. Older help-only errors are excluded from
+statistics without editing the audit log.
+
 ### Profile status
 
 Settings → Profiles opens a searchable overview. Select a row to see details,

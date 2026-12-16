@@ -120,17 +120,28 @@ func TestCallerDefaultMissingOrDisabledProfileFailsInsteadOfFallingBack(t *testi
 	}
 }
 
-func TestCallerDefaultUnavailableProfileIsStillSelected(t *testing.T) {
+func TestCallerDefaultUnavailableProfileIsSkipped(t *testing.T) {
 	work, _ := setup(t, okReply)
 	writeCallerDefaultsCfg(t, func(s string) string {
 		s = strings.Replace(s, `"explicit":{`, `"explicit":{"unavailable":{"reason":"quota exhausted","at":"2026-01-01T00:00:00Z"},`, 1)
 		return strings.Replace(s, `"default":"glob"`, `"default":"glob","caller_defaults":{"claude":"explicit"}`, 1)
 	})
-	if code, _, e := runCLI("-d", work, "--caller", "claude", "task"); code != 0 {
-		t.Fatal(e)
+	if code, _, e := runCLI("-d", work, "--caller", "claude", "task"); code == 0 || !strings.Contains(e, "no available caller candidates") {
+		t.Fatal(code, e)
 	}
-	if got := ranProfile(t); got != "explicit" {
-		t.Fatalf("an unavailable (not disabled) mapped profile is selected like -p, ran on %q", got)
+	if err := config.SetCandidates(config.Path(), "claude", []string{"explicit", "glob"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{nil, {"--prefer", "explicit"}} {
+		args := append([]string{"-d", work, "--caller", "claude", "-json"}, flags...)
+		code, out, e := runCLI(append(args, "task")...)
+		var rec history.Record
+		if code != 0 || json.Unmarshal([]byte(out), &rec) != nil || rec.Profile != "glob" || len(rec.ProfileSwitches) != 1 || rec.ProfileSwitches[0].From != "explicit" || !strings.Contains(e, "explicit → glob (profile unavailable)") {
+			t.Fatal(code, out, e)
+		}
+	}
+	if code, _, _ := runCLI("--caller", "claude", "--prefer", "unlisted", "task"); code == 0 {
+		t.Fatal("unlisted preference accepted")
 	}
 }
 
