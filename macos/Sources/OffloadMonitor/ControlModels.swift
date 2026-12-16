@@ -84,7 +84,7 @@ final class ProfilesModel: ObservableObject {
         }
     }
 
-    /// Reload first, then test only overdue unavailable profiles. Owned by AppState, not Settings.
+    /// Reload first, then test unchecked gateways and overdue unavailable profiles. Owned by AppState, not Settings.
     func pollRecovery() async {
         guard await reload(), !Task.isCancelled else { return }
         await refreshQuota(automatic: true)
@@ -176,6 +176,17 @@ final class ProfilesModel: ObservableObject {
         }
     }
 
+    private func shouldTest(_ entry: ProfileEntry, automatic: Bool) -> Bool {
+        guard !entry.isDisabled, entry.unavailableReason != "Account disabled or sign-in required",
+              entry.quota?.status != "exhausted" else { return false }
+        guard automatic else { return entry.isUnavailable }
+        guard entry.isUnavailable || (entry.isClaudeGateway && entry.lastSuccessAt == nil) else { return false }
+        // Even failures that never reach disk must not retry on every poll.
+        let previous = lastAttempt[entry.name] ?? (entry.isUnavailable ? entry.unavailableDate : nil)
+        guard let previous else { return true }
+        return now().timeIntervalSince(previous) >= recoveryInterval
+    }
+
     /// Shared serial lane for automatic and manual batches, single tests, reads and writes.
     func testUnavailable(automatic: Bool = false) async {
         if checksBlocked() {
@@ -183,13 +194,7 @@ final class ProfilesModel: ObservableObject {
             return
         }
         guard cli != nil, !busy, !batchRunning, !Task.isCancelled else { return }
-        let names = (snapshot?.profiles ?? []).filter { entry in
-            guard entry.isUnavailable, entry.unavailableReason != "Account disabled or sign-in required", entry.quota?.status != "exhausted" else { return false }
-            guard automatic else { return true }
-            let previous = lastAttempt[entry.name] ?? entry.unavailableDate
-            guard let previous else { return true }
-            return now().timeIntervalSince(previous) >= recoveryInterval
-        }.map(\.name)
+        let names = (snapshot?.profiles ?? []).filter { shouldTest($0, automatic: automatic) }.map(\.name)
         guard !names.isEmpty else { return }
         busy = true
         batchRunning = true
@@ -200,6 +205,9 @@ final class ProfilesModel: ObservableObject {
         defer { busy = false; batchRunning = false }
         for name in names {
             guard !Task.isCancelled, !batchCancelled else { break }
+            // Each check re-reads config; honor removals, disabled accounts and newly recorded successes.
+            guard let entry = snapshot?.entry(name), !entry.isDisabled else { continue }
+            if automatic && !shouldTest(entry, automatic: true) { continue }
             _ = await performTest(name)
             guard !Task.isCancelled, !batchCancelled else { break }
             batchCompleted += 1

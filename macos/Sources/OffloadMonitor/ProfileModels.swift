@@ -462,8 +462,8 @@ enum ProfilePresentation {
         let base = p.model.isEmpty ? p.name : "\(p.name) — \(p.model)"
         if p.accountDisabled == true { return "\(base) (账号已停用)" }
         if p.isDisabled { return "\(base) (disabled)" }
-        if p.isUnavailable { return "\(base) (unavailable)" }
-        if p.isClaudeGateway && p.lastSuccessAt == nil { return "\(base) (unchecked)" }
+        if p.isUnavailable { return "\(base)（不可用）" }
+        if p.isClaudeGateway { return "\(base)（\(p.lastSuccessAt == nil ? "未检测" : "可用")）" }
         if let quota = p.quota { return "\(base) · \(quota.summary)" }
         return base
     }
