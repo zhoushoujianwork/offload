@@ -840,6 +840,7 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 	var appServer *appServerParser
 	var acp *agyACP
 	var claudeInput *claudeTurnInput
+	var claudeControl *claudeBashControl
 	var acpPrompt string
 	var baseline *history.TokenUsage
 	var baselineError string
@@ -926,12 +927,18 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 		cmd = exec.Command(bin, buildArgs(o, promptPath)...)
 		cmd.Dir = o.Dir
 		cmd.Env = o.Limits.ApplyEnv(childEnv(o.baseEnvironment(), o, token))
-		if o.Native != nil && o.OnTurnInput != nil {
+		if o.Native != nil && (o.OnTurnInput != nil || o.Native.PreToolUseBashHook != nil) {
 			stdin, err := cmd.StdinPipe()
 			if err != nil {
 				return attempt{runErr: err}
 			}
 			claudeInput = &claudeTurnInput{w: stdin}
+			if hook := o.Native.PreToolUseBashHook; hook != nil {
+				claudeControl = &claudeBashControl{
+					input: claudeInput, hook: *hook, frames: make(chan claudeHookFrame, 16),
+					applied: make(chan struct{}), fail: cancelCause,
+				}
+			}
 			defer claudeInput.close()
 			// Not under the output lock: writing the next turn must not block
 			// reading the process's output.
@@ -951,6 +958,9 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 	}
 	proc.Prepare(cmd)
 	out := newActivityWriter(parser)
+	if claudeControl != nil {
+		out.consumeLine = claudeControl.consume
+	}
 	if o.Native != nil {
 		out.callbackLimit = 32 << 20
 		out.lineLimit = 32 << 20
@@ -1021,7 +1031,20 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 	if acp != nil {
 		acp.start(o, acpPrompt)
 	}
-	if claudeInput != nil {
+	var claudeControlDone chan error
+	var stopClaudeControl context.CancelFunc
+	if claudeControl != nil {
+		controlCtx, stop := context.WithCancel(ctx)
+		stopClaudeControl = stop
+		claudeControlDone = make(chan error, 1)
+		go func() {
+			err := claudeControl.run(controlCtx, cmd, hostClaudeInput(o), o.OnTurnInput)
+			if err != nil && controlCtx.Err() == nil {
+				cancelCause(err)
+			}
+			claudeControlDone <- err
+		}()
+	} else if claudeInput != nil {
 		claudeInput.start(hostClaudeInput(o), o.OnTurnInput)
 	}
 	group := proc.Started(cmd)
@@ -1092,6 +1115,17 @@ func runAttempt(ctx context.Context, bin string, o Opts, promptPath, token strin
 		appServer.fail(io.ErrUnexpectedEOF)
 	}
 	runErr = errors.Join(runErr, stopErr)
+	if claudeControlDone != nil {
+		stopClaudeControl()
+		runErr = errors.Join(runErr, <-claudeControlDone)
+		select {
+		case <-claudeControl.applied:
+		default:
+			if runErr == nil && ctx.Err() == nil {
+				runErr = errors.New("Claude exited before confirming Bash hook registration")
+			}
+		}
+	}
 	if appServer != nil {
 		appServer.mu.Lock()
 		runErr = errors.Join(runErr, appServer.err)

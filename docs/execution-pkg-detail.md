@@ -227,6 +227,23 @@ Set `NativeProject` with `CallerContext` and an isolated environment to
 enable native discovery from its owned workspace. Supply a private regular
 `CLAUDE.md` or `AGENTS.md` there before dispatch. Claude loads project
 Skills from that workspace and receives other resource roots as file access.
-Hooks are disabled for this mode. Codex App Server scopes project instruction
-discovery to the generated `AGENTS.md` root and keeps the caller's exact Skill
-selection. The caller owns content assembly and versioning.
+Claude runs with `disableAllHooks: true` so project hooks stay disabled.
+Codex App Server scopes project instruction discovery to the generated
+`AGENTS.md` root and keeps the caller's exact Skill selection. The caller owns
+content assembly and versioning.
+
+For a Claude `NativeProject` turn, set `NativeControls.PreToolUseBashHook` to
+a `BashPreToolUseHook{Command: "/absolute/executable", Args: []string{...}}`.
+Offload registers a Bash-only `PreToolUse` callback in the Claude SDK control
+protocol and requires Claude to confirm registration before submitting the turn.
+The hook executable receives the callback JSON on stdin and runs in the
+project directory with the same process environment passed to Claude, including
+`Request.ProcessEnvironment.Set`. Use a caller-trusted executable.
+
+Exit 0 with no output or `{}` continues Claude's usual permission checks.
+Exit 2 or JSON with `hookSpecificOutput.hookEventName: "PreToolUse"` and
+`hookSpecificOutput.permissionDecision: "deny"` denies the Bash call.
+Other decisions, malformed output, launch failures and a ten-second timeout
+also deny the call. Offload uses fixed denial messages and keeps hook stdout
+and stderr out of run reports. Organization-managed hooks follow Claude's
+managed settings.
