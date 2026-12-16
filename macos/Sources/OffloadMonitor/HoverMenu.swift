@@ -15,8 +15,7 @@ enum MenuPresentation: Equatable {
     var escape: Self { self == .settings ? .overview : .closed }
     var pointerLeft: Self { self == .preview ? .closed : self }
     var size: NSSize {
-        self == .settings ? NSSize(width: SettingsLayout.width, height: SettingsLayout.height)
-                          : NSSize(width: Layout.width, height: Layout.height)
+        NSSize(width: SettingsLayout.width, height: SettingsLayout.height + 94)
     }
 
     func frame(anchor: NSRect, visible: NSRect) -> NSRect {
@@ -48,7 +47,7 @@ private final class MenuPanel: NSPanel {
 final class HoverMenu: NSObject {
     private unowned let state: AppState
     private let commands = MonitorCommands()
-    private let navigator = SettingsNavigator()
+    private let navigator = SettingsNavigator(.accounts)
     private var item: NSStatusItem?
     private var presentation = MenuPresentation.closed
     private var pending: Task<Void, Never>?
@@ -162,14 +161,23 @@ final class HoverMenu: NSObject {
             if let settingsView { return settingsView }
             let settings = SettingsView(profiles: state.profiles, skills: state.skills, updates: state.updates,
                                         motion: state.motion, accounts: state.accounts, offloadSwitch: state.offloadSwitch,
-                                        monitor: state.model, navigator: navigator, onBack: { [weak self] in self?.present(.overview) })
-            let view = host(settings, size: presentation.size)
+                                        monitor: state.model, navigator: navigator)
+            let root = MonitorPanel(model: state.model, profiles: state.profiles, updates: state.updates, offloadSwitch: state.offloadSwitch,
+                                    settings: true, changePage: { [weak self] in self?.present(.overview) }) { settings }
+            let view = host(root, size: presentation.size)
             settingsView = view
             return view
         }
         if let overviewView { return overviewView }
-        let overview = PopoverView(model: state.model, updates: state.updates, profiles: state.profiles,
-                                   motion: state.motion, offloadSwitch: state.offloadSwitch)
+        let state = self.state
+        let overview = MonitorPanel(model: state.model, profiles: state.profiles, updates: state.updates, offloadSwitch: state.offloadSwitch,
+                                    settings: false, changePage: { AppState.shared.showSettings() }) {
+            ObservationView(model: state.model, updates: state.updates, profiles: state.profiles,
+                            accounts: state.accounts, offloadSwitch: state.offloadSwitch, motion: state.motion.header) { [weak self] id in
+                self?.navigator.accountID = id
+                AppState.shared.showSettings(tab: .accounts)
+            }
+        }
         let view = host(overview, size: presentation.size)
         overviewView = view
         return view
@@ -199,6 +207,10 @@ final class HoverMenu: NSObject {
             panel.makeFirstResponder(nil)
             overviewView?.isHidden = true
             settingsView?.isHidden = true
+        }
+        if presentation == .closed {
+            state.accounts.refreshIfStale()
+            state.profiles.refreshIfStale()
         }
         presentation = next
         reanchor()

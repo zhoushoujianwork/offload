@@ -6,20 +6,19 @@ struct AccountsView: View {
     @ObservedObject var profiles: ProfilesModel
     let openProfiles: () -> Void
 
-    @State private var selectedID: String = ""
+    @Binding var selectedID: String
     @State private var showingAddSheet = false
     @State private var confirmLoginTarget: ManagedAccount?
 
     private var entries: [ManagedAccount] { accounts.snapshot?.accounts ?? [] }
     private var groups: [AccountsProviderGroup] { accounts.snapshot?.groupedByProvider ?? [] }
     private var selected: ManagedAccount? {
-        entries.first { $0.id == selectedID } ?? entries.first
+        entries.first { $0.id == selectedID }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            gatewayReferral
             if let login = accounts.activeLogin {
                 activeLoginBanner(login)
             }
@@ -74,7 +73,7 @@ struct AccountsView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("账号管理").font(.headline)
+            Text("账号与额度").font(.headline)
             if let snap = accounts.snapshot {
                 Text("\(snap.readyCount) / \(snap.accounts.count) 可用")
                     .font(.caption).foregroundStyle(.secondary)
@@ -83,31 +82,54 @@ struct AccountsView: View {
             if accounts.loading {
                 ProgressView().controlSize(.small)
             }
-            Button { accounts.refresh() } label: { Image(systemName: "arrow.clockwise") }
+            Button { accounts.refresh(); profiles.refresh() } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless)
                 .disabled(accounts.loading || !accounts.isAvailable)
                 .help("刷新账号列表")
             Button { showingAddSheet = true } label: { Label("添加账号", systemImage: "plus") }
+                .buttonStyle(.borderedProminent)
                 .disabled(!accounts.isAvailable || accounts.activeLogin != nil)
         }
     }
 
-    private var gatewayReferral: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "info.circle").foregroundStyle(.secondary)
-            Text("第三方 API 代理或 Token 网关配置请在「Profiles」中管理。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            Button("前往 Profiles") { openProfiles() }
-                .controlSize(.small)
+    private func subscriptionNote(_ entry: ProfileEntry) -> String {
+        if entry.isClaudeGateway || entry.isDisabled { return entry.statusNote }
+        if let quota = entry.quota, quota.status == "exhausted" {
+            return (quota.group ?? entry.model) + (quota.retryAt.map { " · " + ProfileQuota.localTime($0) + " 恢复" } ?? "")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+        return entry.model + " · " + entry.statusNote
+    }
+
+    private func profileSection(_ title: String, entries: [ProfileEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(entries) { entry in
+                    if entry.id != entries.first?.id { Divider().padding(.leading, 52) }
+                    Button(action: openProfiles) {
+                        HStack(spacing: 10) {
+                            Image(systemName: entry.isClaudeGateway ? "cloud" : "sparkles")
+                                .frame(width: 30, height: 30)
+                                .foregroundStyle(Color.monitorAccent)
+                                .background(Color.monitorAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(entry.name).fontWeight(.medium)
+                                Text(subscriptionNote(entry)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            let state = profiles.testing.contains(entry.name) ? ProfileHealth.checking : entry.health
+                            if !entry.isClaudeGateway, entry.quota?.status == "exhausted", !entry.isDisabled {
+                                Text("额度耗尽").foregroundStyle(.orange)
+                            } else {
+                                Text(state.rawValue).foregroundStyle(state.tint)
+                            }
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .lineLimit(1).padding(.horizontal, 12).frame(height: 53).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("在 Profiles 中管理 · " + entry.statusNote)
+                }
+            }.overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.quaternary))
+        }
     }
 
     private func activeLoginBanner(_ login: AccountsModel.ActiveLogin) -> some View {
@@ -140,29 +162,30 @@ struct AccountsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if entries.isEmpty {
-            VStack(spacing: 8) {
-                Text("尚无托管账号")
-                    .font(.subheadline.weight(.medium))
-                Text("点击右上角「添加账号」通过官方 CLI 打开浏览器登录，支持 Codex、Claude 原生与 AGY。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 360)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                VStack(spacing: 12) {
-                    ForEach(groups) { group in
-                        providerSection(group)
-                    }
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if entries.isEmpty {
+                            Text("暂无托管账号，可添加 Codex、Claude 或 Antigravity 账号。")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(groups) { group in providerSection(group) }
+                        let list = profiles.snapshot?.profiles ?? []
+                        let other = AccountOverview.unmanaged(list, accounts: entries)
+                        if !other.isEmpty { profileSection("其他订阅 · Profiles", entries: other) }
+                        let gateways = list.filter(\.isClaudeGateway)
+                        if !gateways.isEmpty { profileSection("第三方代理", entries: gateways) }
+                        Button("在 Profiles 中管理订阅与代理", action: openProfiles).buttonStyle(.link)
+                        if let error = profiles.loadError {
+                            Text(error).foregroundStyle(.orange).lineLimit(2)
+                        }
+                    }.padding(1)
                 }
+                .onAppear { reader.scrollTo(selectedID, anchor: .center) }
+                .onChange(of: selectedID) { id in reader.scrollTo(id, anchor: .center) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let current = selected {
-                detailCard(current)
-            }
         }
     }
 
@@ -174,12 +197,14 @@ struct AccountsView: View {
             VStack(spacing: 0) {
                 ForEach(group.accounts) { account in
                     if account.id != group.accounts.first?.id { Divider() }
-                    Button { selectedID = account.id } label: {
+                    Button { selectedID = selectedID == account.id ? "" : account.id } label: {
                         accountRow(account).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .background(selected?.id == account.id ? Color.accentColor.opacity(0.14) : Color.clear)
                     .accessibilityAddTraits(selected?.id == account.id ? .isSelected : [])
+                    .id(account.id)
+                    if selectedID == account.id { detailCard(account).padding(6) }
                 }
             }
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
@@ -198,8 +223,8 @@ struct AccountsView: View {
         return HStack(spacing: 9) {
             Image(systemName: account.parsedBackend?.symbol ?? "person.circle")
                 .foregroundStyle(status.hasLoginIssue ? status.tint : Color.accentColor)
-                .frame(width: 24, height: 24)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                .frame(width: 30, height: 30)
+                .background(Color.monitorAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.name).fontWeight(.medium)
@@ -229,15 +254,13 @@ struct AccountsView: View {
                         .font(.caption)
                         .foregroundStyle(quota.tint)
                 }
-            } else if let tag = status.shortIssueTag {
-                Text(tag)
-                    .font(.caption)
-                    .foregroundStyle(status.tint)
             }
+            Image(systemName: selectedID == account.id ? "chevron.down" : "chevron.right")
+                .foregroundStyle(.tertiary)
         }
         .lineLimit(1)
         .padding(.horizontal, 10)
-        .frame(height: 44)
+        .frame(height: 54)
         .help("\(account.name) · \(status.label) · \(profileSummary)")
     }
 
@@ -300,12 +323,16 @@ struct AccountsView: View {
                 .help(account.profiles.joined(separator: ", "))
 
             if let quota {
-                Text(quota.detailLine)
-                    .font(.caption)
-                    .foregroundStyle(quota.tint == .green ? .secondary : quota.tint)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(quota.detailLine)
+                ForEach(quota.items) { item in
+                    HStack {
+                        Text(item.profileName).lineLimit(1)
+                        Spacer()
+                        if let retry = item.quota.retryAt {
+                            Text(ProfileQuota.localTime(retry) + " 恢复")
+                        }
+                        Text(item.shortLabel).foregroundStyle(quota.tint)
+                    }.font(.caption)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -352,7 +379,7 @@ struct AccountsView: View {
 
     private func syncSelection() {
         if entries.contains(where: { $0.id == selectedID }) { return }
-        selectedID = entries.first?.id ?? ""
+        if accounts.snapshot != nil { selectedID = "" }
     }
 }
 

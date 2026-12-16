@@ -418,7 +418,7 @@ struct OffNoticeRow: View {
                     Text(banner.message).font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Button("Settings") { AppState.shared.showSettings() }.controlSize(.mini)
+                Button("Settings") { AppState.shared.showSettings(tab: .offload) }.controlSize(.mini)
             }
             .padding(.horizontal, 8)
             .frame(height: Layout.notice)
