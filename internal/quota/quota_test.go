@@ -257,3 +257,209 @@ esac`
 		t.Fatalf("disabled/unusable/invalid accounts invoked agy:\n%s", string(afterCallsBytes))
 	}
 }
+
+const agyScript = `#!/bin/sh
+case "$1" in
+usage)
+ echo usage >> "$MARK"
+ if [ -n "$USAGE_JSON" ]; then echo "$USAGE_JSON"; exit 0; fi
+ echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Example","description":"x: M","buckets":[{"id":"x","window":"quarter","remaining_fraction":0.25,"reset_time":"2099-12-01T00:00:00Z"}]}]}}}'
+ ;;
+acp)
+ read -r frame
+ echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+ read -r frame
+ echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[{"id":"model","currentValue":"m","options":[{"value":"m","name":"M"}]}]}}'
+ ;;
+esac`
+
+func agyFixture(t *testing.T) (mark string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	mark = filepath.Join(dir, "calls")
+	t.Setenv("MARK", mark)
+	t.Setenv("USAGE_JSON", "")
+	if err := os.WriteFile(filepath.Join(dir, "agy"), []byte(agyScript), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return mark
+}
+
+func oldBalance(updated time.Time) Snapshot {
+	half := 0.5
+	return Snapshot{Updated: updated, Default: "m", Models: map[string]int{"m": 0},
+		Groups: []Group{{Name: "Old", Buckets: []Bucket{{ID: "x", Window: "quarter", Remaining: &half, Reset: time.Now().Add(24 * time.Hour).UTC()}}}}}
+}
+
+func usageCalls(mark string) int {
+	raw, _ := os.ReadFile(mark)
+	return strings.Count(string(raw), "usage\n")
+}
+
+func TestRefreshAheadKeepsRoutingStrict(t *testing.T) {
+	if RefreshAhead != MaxAge-time.Minute {
+		t.Fatal("refresh gate must be one minute before MaxAge", RefreshAhead)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	zero := 0.0
+	snap := func(age time.Duration) Snapshot {
+		return Snapshot{Updated: now.Add(-age), Models: map[string]int{"m": 0},
+			Groups: []Group{{Name: "G", Buckets: []Bucket{{ID: "x", Window: "day", Remaining: &zero, Reset: now.Add(time.Hour)}}}}}
+	}
+	for _, c := range []struct {
+		age    time.Duration
+		due    bool
+		status string
+	}{
+		{0, false, "exhausted"},
+		{RefreshAhead - time.Second, false, "exhausted"},
+		{RefreshAhead, true, "exhausted"},
+		{MaxAge - time.Second, true, "exhausted"},
+		{MaxAge, true, "stale"},
+	} {
+		s := snap(c.age)
+		if got := s.refreshDue(now); got != c.due {
+			t.Fatalf("age %v: due %v, want %v", c.age, got, c.due)
+		}
+		if got := s.For("m", now).Status; got != c.status {
+			t.Fatalf("age %v: routing status %q, want %q", c.age, got, c.status)
+		}
+		info := s.For("m", now)
+		if got := info.RefreshDue(now); got != c.due {
+			t.Fatalf("age %v: info due %v, want %v", c.age, got, c.due)
+		}
+	}
+	failed := snap(time.Second)
+	failed.Failed = true
+	if failed.For("m", now).Status != "stale" {
+		t.Fatal("failed read must stay stale")
+	}
+	future := snap(-time.Minute)
+	if !future.refreshDue(now) || future.For("m", now).Status != "stale" {
+		t.Fatal("future timestamp must be renewed and never trusted")
+	}
+	reset := snap(time.Second)
+	reset.Groups[0].Buckets[0].Reset = now
+	if !reset.refreshDue(now) || reset.For("m", now).Status != "stale" {
+		t.Fatal("passed reset must renew and never exclude")
+	}
+	var missing *Info
+	if !missing.RefreshDue(now) || !(&Info{Status: "unknown"}).RefreshDue(now) {
+		t.Fatal("missing or unknown balance must renew")
+	}
+	half := 0.5
+	fresh := Snapshot{Updated: now, Models: map[string]int{"m": 0}, Groups: []Group{{Buckets: []Bucket{{Remaining: &half, Reset: now.Add(time.Hour)}}}}}
+	if info := fresh.For("m", now); info.RefreshDue(now) {
+		t.Fatal("fresh balance renewed")
+	}
+}
+
+func TestRefreshForRenewsBeforeRoutingGoesStale(t *testing.T) {
+	mark := agyFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	if err := saveTo(cachePath(), oldBalance(now.Add(-RefreshAhead+30*time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	s := RefreshFor(ctx, "", false)
+	if usageCalls(mark) != 0 || s.Groups[0].Name != "Old" {
+		t.Fatalf("young balance renewed: %d %+v", usageCalls(mark), s)
+	}
+
+	if err := saveTo(cachePath(), oldBalance(now.Add(-RefreshAhead-30*time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	if !CachedFor("").fresh(time.Now()) {
+		t.Fatal("routing must still trust this balance")
+	}
+	RefreshFor(ctx, "", false)
+	if usageCalls(mark) != 0 {
+		t.Fatal("foreground selection queried before expiry")
+	}
+	s = SyncFor(ctx, "")
+	if usageCalls(mark) != 1 || s.Groups[0].Name != "Example" || s.Failed || time.Since(s.Updated) > time.Minute {
+		t.Fatalf("balance not renewed ahead of MaxAge: %d %+v", usageCalls(mark), s)
+	}
+	RefreshFor(ctx, "", false)
+	if usageCalls(mark) != 1 {
+		t.Fatal("renewed balance read again")
+	}
+}
+
+func TestRefreshKeepsBalanceWithoutValidReply(t *testing.T) {
+	mark := agyFixture(t)
+	ctx := context.Background()
+	old := oldBalance(time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute))
+	for i, reply := range []string{
+		`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"New","description":"x: M","buckets":[{"id":"x","window":"quarter","reset_time":"2099-12-01T00:00:00Z"}]}]}}}`,
+		`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"New","description":"x: M","buckets":[{"id":"x","window":"quarter","remaining_fraction":2,"reset_time":"2099-12-01T00:00:00Z"}]}]}}}`,
+		`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"New","description":"x: M","buckets":[]}]}}}`,
+		`{"status":"ERROR","command":{"name":"usage","data":{"groups":[]}}}`,
+	} {
+		if err := saveTo(cachePath(), old); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("USAGE_JSON", reply)
+		s := RefreshFor(ctx, "", false)
+		if usageCalls(mark) != i+1 {
+			t.Fatalf("reply %d was not read", i)
+		}
+		if !s.Failed || s.Groups[0].Name != "Old" || !s.Updated.Equal(old.Updated) {
+			t.Fatalf("reply %d replaced the balance: %+v", i, s)
+		}
+		kept := CachedFor("")
+		if kept.Groups[0].Name != "Old" || !kept.Updated.Equal(old.Updated) || kept.Groups[0].Buckets[0].Remaining == nil {
+			t.Fatalf("reply %d lost the cached balance: %+v", i, kept)
+		}
+		if q := kept.For("m", time.Now()); q.Status != "stale" || q.Remaining != nil || len(q.Buckets) != 1 {
+			t.Fatalf("stale semantics changed: %+v", q)
+		}
+	}
+	t.Setenv("USAGE_JSON", "")
+	failed := CachedFor("")
+	failed.Attempt = time.Now().Add(-time.Minute)
+	if err := saveTo(cachePath(), failed); err != nil {
+		t.Fatal(err)
+	}
+	if s := RefreshFor(ctx, "", false); s.Failed || s.Groups[0].Name != "Example" {
+		t.Fatalf("no retry after the failure gap: %+v", s)
+	}
+}
+
+func TestRefreshKeepsBalanceWhileAccountBusy(t *testing.T) {
+	mark := agyFixture(t)
+	if _, err := config.AccountHome("agy", "busy", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteAccount("agy", "busy", config.AccountState{Status: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	path, err := cachePathFor("busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := oldBalance(time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute))
+	if err := saveTo(path, old); err != nil {
+		t.Fatal(err)
+	}
+	release, err := config.LockAccount("agy", "busy", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s := RefreshFor(ctx, "busy", true)
+	if usageCalls(mark) != 0 || len(s.Groups) != 1 || s.Groups[0].Name != "Old" {
+		t.Fatalf("busy account lost its balance or bypassed the lock: %d %+v", usageCalls(mark), s)
+	}
+	if q := s.For("m", time.Now()); q.Status != "stale" || len(q.Buckets) != 1 {
+		t.Fatalf("busy balance: %+v", q)
+	}
+	release()
+	s = RefreshFor(ctx, "busy", false)
+	if usageCalls(mark) != 1 || s.Groups[0].Name != "Example" {
+		t.Fatalf("no retry after the account was released: %d %+v", usageCalls(mark), s)
+	}
+}

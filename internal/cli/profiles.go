@@ -136,8 +136,8 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 			BaseURLRedacted: redacted, Model: p.Model, Endpoint: p.Endpoint, UseFor: p.UseFor,
 			ReasoningEffort: p.ReasoningEffort, ServiceTier: p.ServiceTier, AuthMode: authMode(p),
 			ToolRestrictions: p.SupportsToolRestrictions()}.withAvailability(p)
-		if p.CodexAccount != "" && entry.Available && config.ReadAccount("codex", p.CodexAccount).Status == "ready" {
-			entry.Quota = codexQuota(p.CodexAccount)
+		if p.CodexAccount != "" && entry.Available {
+			entry.Quota = displayedCodexQuota(p.CodexAccount, config.ReadAccount("codex", p.CodexAccount).Status)
 		}
 		if isThirdPartyClaudeGateway(p) {
 			entry.LastSuccessAt = readGatewaySuccess(path, n, p)
@@ -198,7 +198,11 @@ func (s *profileSnapshot) refreshQuota(force bool) {
 		if _, seen := snaps[p.Account]; seen {
 			continue
 		}
-		snaps[p.Account] = quota.RefreshFor(context.Background(), p.Account, force)
+		if force {
+			snaps[p.Account] = quota.RefreshFor(context.Background(), p.Account, true)
+		} else {
+			snaps[p.Account] = quota.SyncFor(context.Background(), p.Account)
+		}
 	}
 	if len(snaps) > 0 {
 		s.attachQuotaByAccount(snaps)
