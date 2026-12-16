@@ -21,21 +21,75 @@ struct ProfileQuota: Codable, Equatable {
         return value.formatted(.percent.precision(.fractionLength(0...1)))
     }
 
-    var summary: String {
+    /// Last successful value. A cached entry keeps its fraction or windows, so zero stays zero and only a
+    /// missing or out-of-range value is unknown. The summary fraction wins, otherwise the lowest valid window.
+    var knownFraction: Double? {
+        if let value = remainingFraction, (0...1).contains(value) { return value }
+        return buckets?.compactMap(\.remainingFraction).filter { (0...1).contains($0) }.min()
+    }
+
+    enum Display: Equatable {
+        case exhausted
+        case remaining(Double)
+        case unknown
+    }
+
+    /// Only a confirmed exhausted status is a warning. A stale entry is shown like a fresh one.
+    var display: Display {
         switch status {
-        case "exhausted": return "Quota exhausted"
-        case "available": return Self.percent(remainingFraction) + " remaining"
-        case "stale": return "Quota stale"
-        default: return "Quota unknown"
+        case "exhausted": return .exhausted
+        case "available", "stale": return knownFraction.map(Display.remaining) ?? .unknown
+        default: return .unknown
         }
     }
 
-    static func localTime(_ raw: String?) -> String {
-        guard let raw, !raw.hasPrefix("0001-") else { return "Unknown" }
+    var summary: String {
+        switch display {
+        case .exhausted: return "Quota exhausted"
+        case .remaining(let fraction): return Self.percent(fraction) + " remaining"
+        case .unknown: return "Quota unknown"
+        }
+    }
+
+    /// "68% 剩余", or "额度未知" when no valid value was ever stored.
+    var remainingText: String {
+        knownFraction.map { Self.percent($0) + " 剩余" } ?? "额度未知"
+    }
+
+    var updatedDate: Date? { Self.parse(updatedAt) }
+
+    /// Local clock time of the last successful update. The date is added once it is not today,
+    /// and the year once it is not this year.
+    func updatedText(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        updatedDate.map { Self.timeText($0, now: now, calendar: calendar) }
+    }
+
+    static func timeText(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        if calendar.isDate(date, inSameDayAs: now) { formatter.dateFormat = "HH:mm" }
+        else if calendar.isDate(date, equalTo: now, toGranularity: .year) { formatter.dateFormat = "M月d日 HH:mm" }
+        else { formatter.dateFormat = "yyyy年M月d日 HH:mm" }
+        return formatter.string(from: date)
+    }
+
+    /// Row text for profile lists: "68% 剩余 · 10:12 更新".
+    func noteText(now: Date = Date(), calendar: Calendar = .current) -> String {
+        remainingText + (updatedText(now: now, calendar: calendar).map { " · " + $0 + " 更新" } ?? "")
+    }
+
+    static func parse(_ raw: String?) -> Date? {
+        guard let raw, !raw.hasPrefix("0001-") else { return nil }
         let parser = ISO8601DateFormatter()
-        let date = parser.date(from: raw)
+        if let date = parser.date(from: raw) { return date }
         parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return (date ?? parser.date(from: raw))?.formatted(date: .abbreviated, time: .shortened) ?? "Unknown"
+        return parser.date(from: raw)
+    }
+
+    static func localTime(_ raw: String?) -> String {
+        parse(raw)?.formatted(date: .abbreviated, time: .shortened) ?? "Unknown"
     }
 }
 
@@ -49,15 +103,12 @@ struct QuotaButton: View {
     var body: some View {
         Button { showing.toggle() } label: {
             Label(quota?.summary ?? "Quota unknown", systemImage: "gauge.with.dots.needle.50percent")
-                .foregroundStyle(quota?.status == "exhausted" ? Color.orange : Color.accentColor)
+                .foregroundStyle(quota?.display == .exhausted ? Color.orange : Color.accentColor)
         }
         .controlSize(.small)
         .popover(isPresented: $showing) {
             VStack(alignment: .leading, spacing: 12) {
                 Text(quota?.group ?? "Subscription quota").font(.headline)
-                if quota?.status == "stale" {
-                    Text("Last known values only. Refresh to check availability.").foregroundStyle(.orange)
-                }
                 if let buckets = quota?.buckets, !buckets.isEmpty {
                     ScrollView {
                         VStack(spacing: 12) {
@@ -81,7 +132,8 @@ struct QuotaButton: View {
                     Text("No verified quota data for this model.").foregroundStyle(.secondary)
                 }
                 HStack {
-                    Text("Updated " + ProfileQuota.localTime(quota?.updatedAt)).foregroundStyle(.secondary)
+                    Text(quota?.updatedDate == nil ? "Update time unknown" : "Updated " + ProfileQuota.localTime(quota?.updatedAt))
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Button(profiles.refreshingQuota ? "Refreshing…" : "Refresh") {
                         Task {

@@ -36,6 +36,10 @@ func checkCodex(ctx context.Context, name, home string) error {
 		}
 		group.Buckets = append(group.Buckets, quota.Bucket{ID: "codex-" + strconv.Itoa(i), Window: label, Remaining: &remaining, Reset: time.Unix(w.Reset, 0).UTC()})
 	}
+	if len(group.Buckets) == 0 {
+		// A reply without a valid window carries no balance. Keep the previous one.
+		return errCheck
+	}
 	snapshot := quota.Snapshot{Updated: time.Now().UTC(), Groups: []quota.Group{group}, Models: map[string]int{"codex": 0}}
 	f, err := os.CreateTemp(home, ".limits-")
 	if err != nil {
@@ -65,4 +69,18 @@ func codexQuota(name string) *quota.Info {
 	}
 	q := s.For("codex", time.Now())
 	return &q
+}
+
+// Transient check failures keep the last windows for display only.
+func displayedCodexQuota(name, status string) *quota.Info {
+	if status != "ready" && status != "unchecked" {
+		return nil
+	}
+	q := codexQuota(name)
+	if q != nil && status == "unchecked" {
+		q.Status = "stale"
+		q.Remaining = nil
+		q.RetryAt = nil
+	}
+	return q
 }

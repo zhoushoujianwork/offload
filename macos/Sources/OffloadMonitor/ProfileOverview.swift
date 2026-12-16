@@ -23,13 +23,13 @@ enum ProfileSection: String, CaseIterable {
 enum ProfileHealth: String {
     case available = "可用", unavailable = "不可用", unchecked = "未检测"
     case exhausted = "额度耗尽", disabled = "已停用", checking = "检测中"
-    case stale = "额度过期", unknown = "额度未知"
+    case zero = "额度 0%", unknown = "额度未知"
 
     var tint: Color {
         switch self {
         case .available: return .green
         case .unavailable: return .red
-        case .exhausted, .stale: return .orange
+        case .exhausted: return .orange
         case .checking: return .accentColor
         default: return .secondary
         }
@@ -45,7 +45,7 @@ enum ProfileFilter: String, CaseIterable {
             || entry.model.localizedCaseInsensitiveContains(term) else { return false }
         switch self {
         case .all: return true
-        case .attention: return [.unavailable, .exhausted, .stale].contains(entry.health)
+        case .attention: return [.unavailable, .exhausted].contains(entry.health)
         case .unchecked: return [.unchecked, .unknown].contains(entry.health)
         case .disabled: return entry.isDisabled
         }
@@ -64,15 +64,23 @@ extension ProfileEntry {
         if isDisabled { return .disabled }
         if isUnavailable { return .unavailable }
         if backend == "agy" || (backend == "codex" && quota != nil) {
-            switch quota?.status {
-            case "exhausted": return .exhausted
-            case "available": return .available
-            case "stale": return .stale
+            // A cached value is shown like a fresh one. Only a confirmed exhausted status warns.
+            // A cached zero stays visible as 0% without claiming the pool is confirmed exhausted.
+            switch quota?.display {
+            case .exhausted?: return .exhausted
+            case .remaining(let fraction)?: return fraction > 0 ? .available : .zero
             default: return .unknown
             }
         }
         if isClaudeGateway && lastSuccessAt == nil { return .unchecked }
         return .available
+    }
+
+    /// Remaining value and update time on separate lines, so the row stays narrow when the date is shown.
+    var quotaRowNote: (remaining: String, updated: String?)? {
+        guard !isDisabled, !isUnavailable, backend == "agy" || (backend == "codex" && quota != nil) else { return nil }
+        guard let quota else { return ("尚无额度数据", nil) }
+        return (quota.remainingText, quota.updatedText().map { $0 + " 更新" })
     }
 
     var statusNote: String {
@@ -84,10 +92,10 @@ extension ProfileEntry {
             return unavailableAt.map { summary + " · " + statusTime($0) } ?? summary
         case .unchecked: return "暂无成功记录"
         case .exhausted: return quota?.retryAt.map { statusTime($0) + " 恢复" } ?? "恢复时间未知"
-        case .unknown: return "尚无额度数据"
-        case .stale: return "待刷新"
+        case .unknown: return quota?.noteText() ?? "尚无额度数据"
+        case .zero: return quota?.noteText() ?? "0% 剩余"
         case .available:
-            if backend == "agy" || (backend == "codex" && quota != nil) { return ProfileQuota.percent(quota?.remainingFraction) + " 剩余" }
+            if backend == "agy" || (backend == "codex" && quota != nil) { return quota?.noteText() ?? "额度未知" }
             if let lastSuccessAt { return statusTime(lastSuccessAt) + " 成功" }
             return backend == "codex" ? "Codex" : "Claude 原生登录"
         case .checking: return ""
@@ -186,10 +194,17 @@ struct ProfileOverview: View {
                 Text(state.rawValue).foregroundStyle(state.tint)
             }.frame(width: 78, alignment: .leading)
             Spacer(minLength: 0)
-            if state == .available, let fraction = entry.quota?.remainingFraction {
+            if state == .available, case .remaining(let fraction)? = entry.quota?.display {
                 ProgressView(value: min(1, max(0, fraction))).frame(width: 54).tint(.green)
             }
-            Text(entry.statusNote).font(.caption).foregroundStyle(.secondary)
+            if let note = entry.quotaRowNote, [.available, .zero, .unknown].contains(state) {
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(note.remaining)
+                    if let updated = note.updated { Text(updated) }
+                }.font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(entry.statusNote).font(.caption).foregroundStyle(.secondary)
+            }
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
         }
         .lineLimit(1).padding(.horizontal, 10).frame(height: 44)

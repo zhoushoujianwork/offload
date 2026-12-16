@@ -63,6 +63,14 @@ final class AccountsModel: ObservableObject {
         Task { _ = await reload() }
     }
 
+    /// Publish background quota updates even when the account page stays open.
+    func acceptSync(_ result: AccountsSnapshot, started: Date) {
+        guard !busy, lastLoad.map({ $0 <= started }) ?? true else { return }
+        if snapshot != result { snapshot = result }
+        lastLoad = now()
+        loadError = nil
+    }
+
     func refreshIfStale() {
         if let lastLoad, now().timeIntervalSince(lastLoad) < Self.staleAfter, loadError == nil { return }
         refresh()

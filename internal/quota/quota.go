@@ -18,7 +18,13 @@ import (
 	"github.com/zhoushoujianwork/offload/internal/worker"
 )
 
+// MaxAge is how long a balance may influence routing. Older data is "stale" and never excludes a profile.
 const MaxAge = 5 * time.Minute
+
+// RefreshAhead is the age at which background readers renew a balance. It is one
+// minute shorter than MaxAge, so a poll replaces the balance before routing
+// treats it as stale. It never changes what counts as fresh.
+const RefreshAhead = MaxAge - time.Minute
 
 var safeAccountName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
@@ -54,6 +60,40 @@ type Snapshot struct {
 
 func (s Snapshot) fresh(now time.Time) bool {
 	return !s.Failed && !s.Updated.After(now) && now.Sub(s.Updated) < MaxAge
+}
+
+// refreshAgeDue reports whether a balance read at updated should be renewed.
+// A missing or future timestamp is renewed too.
+func refreshAgeDue(updated, now time.Time) bool {
+	return updated.IsZero() || updated.After(now) || now.Sub(updated) >= RefreshAhead
+}
+
+// refreshDue is the early-renewal test for a snapshot that did not fail.
+func (s Snapshot) refreshDue(now time.Time) bool {
+	if refreshAgeDue(s.Updated, now) {
+		return true
+	}
+	for _, g := range s.Groups {
+		if g.resetDue(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// RefreshDue reports whether a displayed balance should be renewed: it is
+// missing, has no usable value, is stale, is older than RefreshAhead, or a window
+// has passed its reset time. A nil Info means no balance has been read yet.
+func (i *Info) RefreshDue(now time.Time) bool {
+	if i == nil || i.UpdatedAt == nil || i.Status == "unknown" || i.Status == "stale" || refreshAgeDue(*i.UpdatedAt, now) {
+		return true
+	}
+	for _, b := range i.Buckets {
+		if !b.Reset.IsZero() && !b.Reset.After(now) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g Group) resetDue(now time.Time) bool {
@@ -156,6 +196,19 @@ func match(groups []nativeGroup, choices []worker.ModelChoice, current string) S
 	return s
 }
 
+// A reply without one valid remaining fraction carries no balance. Treat it as a
+// failed read so it cannot replace the last known balance.
+func hasQuota(groups []nativeGroup) bool {
+	for _, g := range groups {
+		for _, b := range g.Buckets {
+			if b.Remaining != nil && *b.Remaining >= 0 && *b.Remaining <= 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func query(ctx context.Context, account string) (Snapshot, error) {
 	var reply struct {
 		Status  string
@@ -179,6 +232,9 @@ func query(ctx context.Context, account string) (Snapshot, error) {
 	raw, err := cmd.Output()
 	if err != nil || json.Unmarshal(raw, &reply) != nil || reply.Status != "SUCCESS" || reply.Command.Name != "usage" || len(reply.Command.Data.Groups) == 0 {
 		return Snapshot{}, errors.New("AGY usage unavailable")
+	}
+	if !hasQuota(reply.Command.Data.Groups) {
+		return Snapshot{}, errors.New("AGY usage has no valid quota")
 	}
 	dir, err := os.Getwd()
 	if err != nil {
@@ -253,9 +309,19 @@ func Refresh(ctx context.Context, force bool) Snapshot {
 
 // RefreshFor coalesces concurrent refreshes per AGY account. Empty account uses the
 // legacy cache path and inherited environment. Disabled or unusable managed accounts
-// are never invoked. Keep the previous snapshot on failure for display only. Never
-// exclude profiles on stale data.
+// are never invoked. Refresh once a balance expires or a window resets. Keep the previous snapshot on
+// failure, on a reply without a valid balance, and while an account action holds the
+// account lock, for display only. Never exclude profiles on stale data.
 func RefreshFor(ctx context.Context, account string, force bool) Snapshot {
+	return refreshFor(ctx, account, force, false)
+}
+
+// SyncFor renews before the routing deadline without slowing down normal caller selection.
+func SyncFor(ctx context.Context, account string) Snapshot {
+	return refreshFor(ctx, account, false, true)
+}
+
+func refreshFor(ctx context.Context, account string, force, background bool) Snapshot {
 	path, err := cachePathFor(account)
 	if err != nil {
 		return Snapshot{}
@@ -274,6 +340,9 @@ func RefreshFor(ctx context.Context, account string, force bool) Snapshot {
 		}
 		if s.Failed {
 			return start.Sub(s.Attempt) >= 30*time.Second
+		}
+		if background {
+			return s.refreshDue(start)
 		}
 		if !s.fresh(start) {
 			return true
@@ -300,7 +369,8 @@ func RefreshFor(ctx context.Context, account string, force bool) Snapshot {
 			if account != "" {
 				release, lockErr := config.LockAccount("agy", account, false)
 				if lockErr != nil {
-					return Snapshot{}
+					s.Failed = true
+					return s
 				}
 				defer release()
 			}

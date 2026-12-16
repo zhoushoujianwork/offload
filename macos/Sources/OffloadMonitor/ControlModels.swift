@@ -92,13 +92,17 @@ final class ProfilesModel: ObservableObject {
     }
 
     // Login is strictly user initiated. This timer asks the CLI for silent checks only.
+    // The CLI filters by the last successful read. Polling sooner lets busy accounts retry.
+    static let quotaPollInterval: TimeInterval = 30
+    weak var managedAccounts: AccountsModel?
+
     func startAccountPolling() {
         guard accountPoller == nil, cli != nil else { return }
         accountPoller = Task { [weak self] in
             while !Task.isCancelled {
                 guard self != nil else { return }
                 await self?.syncManagedAccounts()
-                do { try await Task.sleep(nanoseconds: 300_000_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: UInt64(Self.quotaPollInterval * 1_000_000_000)) } catch { return }
             }
         }
     }
@@ -106,8 +110,13 @@ final class ProfilesModel: ObservableObject {
     private func syncManagedAccounts() async {
         guard let cli, !checksBlocked(), !Task.isCancelled, !accountLoginRunning else { return }
         do {
-            _ = try await cli.run(["accounts", "sync", "--json"], commandTimeout: 40)
-            if !Task.isCancelled { _ = await reload() }
+            let started = Date()
+            let data = try await cli.run(["accounts", "sync", "--json"], commandTimeout: 40)
+            guard !Task.isCancelled, !checksBlocked() else { return }
+            if let result = try? AccountsSnapshot.decode(data) {
+                managedAccounts?.acceptSync(result, started: started)
+            }
+            _ = await reload()
         } catch {
             // Keep the previous snapshot. Never open a browser from the polling task.
         }
@@ -120,7 +129,7 @@ final class ProfilesModel: ObservableObject {
         do {
             try await cli.runAccountAction(.check, backend: "codex", name: account)
         } catch {
-            actionError = "无法更新 Codex 额度，请在账号管理中查看登录状态。"
+            actionError = "暂时无法更新 Codex 额度，请稍后重试。"
         }
         if !Task.isCancelled { _ = await reload() }
     }
@@ -130,16 +139,16 @@ final class ProfilesModel: ObservableObject {
         guard let cli, !checksBlocked(), !refreshingQuota, !Task.isCancelled else { return }
         let entries = snapshot?.profiles.filter { $0.backend == "agy" && !$0.isDisabled } ?? []
         guard !entries.isEmpty else { return }
-        if automatic, let previous = lastQuotaCheck {
-            let stale = entries.contains { $0.quota?.status == "stale" }
-            if now().timeIntervalSince(previous) < (stale ? 30 : 300) { return }
-        }
+        if automatic, let previous = lastQuotaCheck,
+           (0..<Self.quotaPollInterval).contains(now().timeIntervalSince(previous)) { return }
         refreshingQuota = true
         defer { refreshingQuota = false }
         lastQuotaCheck = now()
         do {
             // Re-read after completion so concurrent profile edits are never replaced.
-            _ = try await cli.run(["profiles", "--json", automatic ? "--sync-quota" : "--refresh-quota"], commandTimeout: 20)
+            // The CLI queries each distinct AGY account serially, with a 15s deadline per account.
+            let timeout = 5 + 15 * TimeInterval(Set(entries.map { $0.account ?? "" }).count)
+            _ = try await cli.run(["profiles", "--json", automatic ? "--sync-quota" : "--refresh-quota"], commandTimeout: timeout)
             if !Task.isCancelled { _ = await reload() }
         } catch is CancellationError {
             return

@@ -209,7 +209,7 @@ final class AccountCenterTests: XCTestCase {
         #!/bin/sh
         D='\(dir.path)'
         echo "$*" >> "$D/argv.log"
-        if [ "$1" = "accounts" ] && [ "$2" = "list" ] && [ "$3" = "--json" ]; then
+        if [ "$1" = "accounts" ] && { [ "$2" = "list" ] || [ "$2" = "sync" ]; } && [ "$3" = "--json" ]; then
           cat "$D/accounts.json"
           exit 0
         fi
@@ -341,18 +341,32 @@ final class AccountCenterTests: XCTestCase {
         XCTAssertEqual(model.notice, "已取消登录。")
     }
 
+    @MainActor func testBackgroundSyncDoesNotOverwriteMoreRecentAccountRead() throws {
+        let model = AccountsModel(testingSnapshot: nil)
+        let earlier = Date(timeIntervalSince1970: 1)
+        let latest = try AccountsSnapshot.decode(Data(#"{"accounts":[{"name":"work","backend":"codex","status":"ready","profiles":["work"]}]}"#.utf8))
+        model.acceptSync(latest, started: Date())
+        model.acceptSync(AccountsSnapshot(), started: earlier)
+        XCTAssertEqual(model.snapshot, latest)
+        XCTAssertEqual(ProfilesModel.quotaPollInterval, 30)
+        XCTAssertFalse(OffloadCLI.safeAccountActionFailure(.check).contains("登录"))
+    }
+
     @MainActor func testIndependentAccountPolling() async throws {
         let (dir, cli, log) = try makeFakeAccountsCLI(listJSON: #"{"accounts":[]}"#)
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = ProfilesModel(cli: cli, autoLoad: false)
         defer { model.stopPolling() }
+        let accounts = AccountsModel(cli: cli)
+        model.managedAccounts = accounts
         model.startAccountPolling()
         model.startAccountPolling()
         for _ in 0..<100 {
-            if let calls = try? String(contentsOf: log, encoding: .utf8), !calls.isEmpty { break }
+            if accounts.snapshot != nil { break }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         let calls = try String(contentsOf: log, encoding: .utf8)
+        XCTAssertEqual(accounts.snapshot, AccountsSnapshot())
         XCTAssertEqual(calls.split(separator: "\n").filter { $0.hasPrefix("accounts ") }, ["accounts sync --json"])
     }
 
@@ -366,7 +380,7 @@ final class AccountCenterTests: XCTestCase {
         ], active: "claude-native").utf8))
         profilesSnap.profiles[0].account = "personal"
         profilesSnap.profiles[1].account = "pro"
-        profilesSnap.profiles[1].quota = ProfileQuota(status: "available", remainingFraction: 0.72)
+        profilesSnap.profiles[1].quota = ProfileQuota(status: "available", updatedAt: "2026-12-15T10:12:00Z", remainingFraction: 0.72)
         profilesSnap.profiles[2].codexAccount = "bad-cred"
 
         var accountsSnap = AccountsSnapshot(accounts: [
@@ -378,7 +392,7 @@ final class AccountCenterTests: XCTestCase {
             ManagedAccount(backend: "agy", name: "paused", status: "disabled", profiles: []),
         ])
 
-        accountsSnap.accounts[0].quota = ProfileQuota(status: "available", remainingFraction: 0.64)
+        accountsSnap.accounts[0].quota = ProfileQuota(status: "stale", updatedAt: "2025-06-01T00:00:00Z", remainingFraction: 0.64)
         let profilesModel = ProfilesModel(testingSnapshot: profilesSnap)
         let accountsModel = AccountsModel(testingSnapshot: accountsSnap, activeLogin: .init(backend: "claude", name: "personal", isNew: false))
         let skillsModel = AgentSkillsModel(testingSnapshot: try SkillsSnapshot.decode(Data(Fixtures.skills([]).utf8)))
