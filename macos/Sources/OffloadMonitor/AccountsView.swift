@@ -301,9 +301,10 @@ struct AccountsView: View {
                             .frame(width: 44)
                             .tint(quota.tint)
                     }
-                    Text(quota.headline)
-                        .font(.caption)
-                        .foregroundStyle(quota.tint)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(quota.headline).foregroundStyle(quota.tint)
+                        if let updated = quota.updatedText() { Text(updated + " 更新").foregroundStyle(.secondary) }
+                    }.font(.caption)
                 }
             }
             Image(systemName: selectedID == account.id ? "chevron.down" : "chevron.right")
@@ -321,15 +322,17 @@ struct AccountsView: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title).fontWeight(.medium).lineLimit(1)
-                        if let retry = item.quota.retryAt {
-                            Text(ProfileQuota.localTime(retry) + " 恢复").font(.caption).foregroundStyle(.secondary)
+                        let detail = [item.quota.retryAt.map { ProfileQuota.localTime($0) + " 恢复" },
+                                      item.quota.updatedText().map { $0 + " 更新" }].compactMap { $0 }
+                        if !detail.isEmpty {
+                            Text(detail.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
-                    if item.quota.status == "available", let remaining = item.quota.remainingFraction {
+                    if case .remaining(let remaining) = item.quota.display {
                         ProgressView(value: min(1, max(0, remaining))).frame(width: 72).tint(.monitorAccent)
                     }
-                    Text(item.shortLabel).foregroundStyle(item.quota.status == "available" ? Color.monitorAccent : .orange)
+                    Text(item.shortLabel).foregroundStyle(item.shortTint)
                 }.contentShape(Rectangle()).help("关联 Profile · " + item.profileName)
             }
         }

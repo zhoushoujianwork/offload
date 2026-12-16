@@ -174,7 +174,15 @@ offload profile upgrade NAME rollback
 
 For an AGY profile, click the quota badge in Settings → Profiles to see the
 group, remaining percentage and local reset time for each window, the last
-update, and a Refresh button. The running app refreshes every five minutes.
+update, and a Refresh button. The app checks for due updates about every 30 seconds. It starts renewing AGY
+and Codex balances after four minutes and retries busy or failed reads on later
+polls. Routing still treats data five minutes old as stale.
+The Accounts page, Profiles list and profile menu show the
+last successful remaining percentage with its local update time, such as
+`68% remaining · 10:12 updated`. The date is added when the update was not
+today. A cached value is shown the same way as a fresh one, without a stale or
+refresh warning. A cached 0% stays 0%, and a profile with no value shows
+unknown. The observation banner still reports confirmed exhaustion and login issues.
 Switching Offload off suspends queries. These reads use `agy usage --json` and
 the ACP model catalog, without sending a model prompt.
 
@@ -214,7 +222,7 @@ offload accounts enable claude work
 offload accounts sync --json
 ```
 
-账号页在同一个 AGY 登录下按服务商返回的额度组与窗口标识合并显示，悬停可查看共享该池的 Profile。未绑定账号的 AGY 配置归入系统账号。停用托管账号会阻止关联 Profile 执行和设为默认，重新启用会保留各 Profile 原来的停用设置。
+账号页在同一个 AGY 登录下按服务商返回的额度组与窗口标识合并显示，悬停可查看共享该池的 Profile。账号页、Profile 状态和菜单显示最近一次成功读取的剩余额度及本地更新时间，例如「68% 剩余 · 10:12 更新」，不在今天更新时会带日期。缓存值与实时值同样展示，不再出现「额度待刷新」或「额度过期」；缓存的 0% 照常显示，没有数值时显示「额度未知」，观察页保留已确认的额度耗尽和登录异常提醒。未绑定账号的 AGY 配置归入系统账号。停用托管账号会阻止关联 Profile 执行和设为默认，重新启用会保留各 Profile 原来的停用设置。
 
 展开托管账号，选择「删除账号及关联 Profile…」并核对清单。确认后会删除本机托管目录、关联的全部 Profile 和别名，保留系统登录、外部链接目标及历史记录。请先移除默认、候选及定时任务引用，并等待运行或排队任务结束。CLI 使用 `offload accounts delete <backend> <name> --profiles-json '["p1","p2"]'`，清单须与 `accounts list --json` 返回的关联名称完全一致，无关联时传 `[]`。
 
@@ -228,7 +236,7 @@ echo '{"name":"existing-codex","codex_account":"personal"}' | offload profile sa
 
 - 新账号使用本机 Offload 配置目录中的 `<backend>-accounts/<name>`。Codex 使用独立 `CODEX_HOME` 和权限 0600 的 OAuth 文件，Claude 使用独立 `CLAUDE_CONFIG_DIR`，AGY 使用独立 HOME 和 XDG 目录。原生凭证由各 CLI 管理。账号环境隔离不提供文件系统沙箱。
 - 旧 Codex 链接只在用户明确选择迁移时替换。新授权在临时目录完成，原凭证可读时核对账号 ID，成功后原子替换本地链接。断链无法核对原身份，务必选回原账号。不会删除外部文件。重新授权 Claude 或 AGY 时也请选回原账号。
-- App 开启时约每五分钟静默检查一次。Codex 通过官方 app-server 获取额度，遇到认证拒绝时尝试一次刷新。AGY 按账号缓存动态模型和额度池。Claude 使用官方登录状态和调用时的原生续期，不估算余额。未检测、网络异常和余额为零分别处理。
+- App 开启时约每 30 秒检查一次是否需要更新。Codex 和 AGY 额度满 4 分钟开始刷新，账号忙或读取失败时保留上次结果并在后续轮询重试。路由仍按 5 分钟判断数据是否新鲜。Codex 通过官方 app-server 获取额度，遇到认证拒绝时尝试一次刷新。AGY 按账号缓存动态模型和额度池。Claude 使用官方登录状态和调用时的原生续期，不估算余额。未检测、网络异常和余额为零分别处理。
 - 明确的登录失效会暂停关联 Profile。进入账号管理点击重新登录，按服务商要求完成授权。后台不会自动打开浏览器，停用或外部链接账号不自动续期。账号使用中无法同时迁移。只在已配置候选集合内、无工具调用且可安全重试时，认证失败才允许切换。手动指定和续接任务保持原绑定。
 
 ## Codex account profiles

@@ -69,7 +69,7 @@ final class ProfileRecoveryTests: XCTestCase {
         await model.pollRecovery()
         XCTAssertEqual(model.snapshot?.entry("shared")?.quota?.summary, "Quota exhausted")
         XCTAssertEqual(model.snapshot?.entry("shared")?.quota?.buckets?.first?.window, "season")
-        clock = clock.addingTimeInterval(299)
+        clock = clock.addingTimeInterval(29)
         await model.pollRecovery()
         XCTAssertEqual(fake.argv.filter { $0.hasSuffix("--sync-quota") }.count, 1)
         clock = clock.addingTimeInterval(1)

@@ -260,7 +260,7 @@ struct ProfileMenu: View {
                     Button {
                         Task { await profiles.use(p.name) }
                     } label: {
-                        let t = ProfilePresentation.pickerTitle(p)
+                        let t = ProfilePresentation.menuTitle(p)
                         if p.isDisabled { Text(t) }
                         else if p.name == s.active { Label(t, systemImage: "checkmark") }
                         else if p.isUnavailable { Label(t, systemImage: "exclamationmark.triangle") }

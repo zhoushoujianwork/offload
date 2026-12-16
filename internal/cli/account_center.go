@@ -59,8 +59,8 @@ func accountRows() ([]accountRow, error) {
 				state.Status = "disabled"
 			}
 			row := accountRow{Backend: backend, Name: name, Profiles: profiles, Status: state.Status, CheckedAt: state.CheckedAt}
-			if backend == "codex" && state.Status == "ready" {
-				row.Quota = codexQuota(name)
+			if backend == "codex" {
+				row.Quota = displayedCodexQuota(name, state.Status)
 			}
 			rows = append(rows, row)
 		}
@@ -107,7 +107,27 @@ func accountCenter(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// codexRetryGap spaces repeated Codex checks after a failed or incomplete attempt.
+// It stays below the App's 30 second poll, so every poll can retry once.
+const codexRetryGap = 20 * time.Second
+
+// syncDue reports whether a silent check should run. Codex follows its balance:
+// a missing, unknown, RefreshAhead-old or reset balance is renewed, and an
+// unchecked account is retried. Other accounts keep the MaxAge interval.
+func syncDue(row accountRow, now time.Time) bool {
+	checked, err := time.Parse(time.RFC3339, row.CheckedAt)
+	known := err == nil && !checked.After(now)
+	if row.Backend == "codex" {
+		if known && now.Sub(checked) < codexRetryGap {
+			return false
+		}
+		return row.Status == "unchecked" || row.Quota.RefreshDue(now)
+	}
+	return !known || now.Sub(checked) >= quota.MaxAge
+}
+
 // Never start interactive authentication or use a linked credential from a timer.
+// A busy account keeps its state and balance and is retried on the next call.
 func syncAccounts(ctx context.Context, rows []accountRow) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -117,7 +137,7 @@ func syncAccounts(ctx context.Context, rows []accountRow) {
 		if row.Status != "ready" && row.Status != "unchecked" {
 			continue
 		}
-		if t, err := time.Parse(time.RFC3339, row.CheckedAt); err == nil && time.Since(t) >= 0 && time.Since(t) < quota.MaxAge {
+		if !syncDue(row, time.Now()) {
 			continue
 		}
 		select {
