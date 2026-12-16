@@ -615,7 +615,11 @@ final class DraftSyncTests: XCTestCase {
 @MainActor
 final class ProfilePollingTests: XCTestCase {
     func profilesJSON(active: String) -> String {
-        Fixtures.profiles([Fixtures.profile(name: "a"), Fixtures.profile(name: "b")], active: active, configured: active)
+        // Verified gateways should only trigger reads during periodic refresh.
+        let verified = ["a", "b"].map { name in
+            String(Fixtures.profile(name: name).dropLast()) + #","last_success_at":"2026-01-02T03:04:05Z"}"#
+        }
+        return Fixtures.profiles(verified, active: active, configured: active)
     }
 
     func waitUntil(_ timeout: TimeInterval = 5, _ cond: @escaping @MainActor () -> Bool) async {

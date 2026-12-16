@@ -34,8 +34,8 @@ final class ProfileAvailabilityTests: XCTestCase {
 
     func testPresentationShowsStateAndRetestEntry() throws {
         let s = try snapshot()
-        XCTAssertTrue(ProfilePresentation.pickerTitle(try XCTUnwrap(s.entry("bad"))).hasSuffix("(unavailable)"))
-        XCTAssertFalse(ProfilePresentation.pickerTitle(try XCTUnwrap(s.entry("good"))).contains("unavailable"))
+        XCTAssertTrue(ProfilePresentation.pickerTitle(try XCTUnwrap(s.entry("bad"))).hasSuffix("（不可用）"))
+        XCTAssertFalse(ProfilePresentation.pickerTitle(try XCTUnwrap(s.entry("good"))).contains("不可用"))
         XCTAssertEqual(ProfilePresentation.retestTitle(testing: false), "Re-test")
         XCTAssertEqual(ProfilePresentation.retestTitle(testing: true), "Testing…")
         XCTAssertNotNil(ProfilePresentation.testing(true))
@@ -48,6 +48,17 @@ final class ProfileAvailabilityTests: XCTestCase {
         let started = await model.test("bad")
         XCTAssertFalse(started)
         XCTAssertEqual(model.testing, ["bad"], "the running test must stay recorded")
+    }
+
+    func testGatewayMenuShowsChineseUncheckedAndAvailableWithFailurePrecedence() throws {
+        var entry = try XCTUnwrap(snapshot().entry("good"))
+        XCTAssertTrue(ProfilePresentation.pickerTitle(entry).hasSuffix("（未检测）"))
+        entry.lastSuccessAt = "2026-12-15T10:12:00Z"
+        XCTAssertTrue(ProfilePresentation.pickerTitle(entry).hasSuffix("（可用）"))
+        entry.available = false
+        XCTAssertTrue(ProfilePresentation.pickerTitle(entry).hasSuffix("（不可用）"))
+        entry.accountDisabled = true
+        XCTAssertTrue(ProfilePresentation.pickerTitle(entry).hasSuffix("(账号已停用)"))
     }
 
     func testSettingsRendersUnavailableProfileWithinWindow() throws {

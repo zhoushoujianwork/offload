@@ -74,7 +74,7 @@ final class CallerDefaultOptionTests: XCTestCase {
                                              CallerFixtures.unavailable(Fixtures.profile(name: "slow"))], callers: nil)
         let values = s.callerDefaultOptions(for: .claude).map(\.value)
         XCTAssertEqual(values, ["", "work", "slow"])
-        XCTAssertEqual(s.callerDefaultOptions(for: .claude).last?.title, "slow — m1 (unavailable)")
+        XCTAssertEqual(s.callerDefaultOptions(for: .claude).last?.title, "slow — m1（不可用）")
     }
 
     func testDisabledOrMissingCurrentMappingStaysVisibleAndLabelled() throws {

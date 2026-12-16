@@ -12,6 +12,7 @@ final class ProfileRecoveryTests: XCTestCase {
         for (index, entry) in entries.enumerated() {
             result.profiles[index].available = entry.1
             result.profiles[index].unavailableAt = entry.2.map { ISO8601DateFormatter().string(from: $0) }
+            result.profiles[index].lastSuccessAt = ISO8601DateFormatter().string(from: epoch)
         }
         return result
     }
@@ -112,6 +113,109 @@ final class ProfileRecoveryTests: XCTestCase {
         let second = await model.test("healthy")
         XCTAssertTrue(first && second)
         XCTAssertEqual(fake.argv.filter { $0 == "profile test healthy" }.count, 2)
+    }
+
+    func testUncheckedGatewaySuccessIsRecordedAndSkippedAfterIntervalAndRestart() async throws {
+        var clock = epoch
+        var initial = try snapshot([("new", true, nil)])
+        initial.profiles[0].lastSuccessAt = nil
+        var after = initial
+        after.profiles[0].lastSuccessAt = ISO8601DateFormatter().string(from: epoch)
+        let fake = try fake(initial, after: after)
+        let model = ProfilesModel(cli: fake.cli, autoLoad: false, now: { clock })
+        await model.pollRecovery()
+        XCTAssertEqual(model.snapshot, after)
+        clock = clock.addingTimeInterval(1801)
+        await model.pollRecovery()
+        let restarted = ProfilesModel(cli: fake.cli, autoLoad: false, now: { clock })
+        await restarted.pollRecovery()
+        XCTAssertEqual(fake.argv.filter { $0.hasPrefix("profile test") }, ["profile test new"])
+    }
+
+    func testPollingDetectsNewlyAddedUncheckedGateway() async throws {
+        let initial = try snapshot([("verified", true, nil)])
+        var added = try snapshot([("verified", true, nil), ("new", true, nil)])
+        added.profiles[1].lastSuccessAt = nil
+        var after = added
+        after.profiles[1].lastSuccessAt = ISO8601DateFormatter().string(from: epoch)
+        let fake = try fake(initial, after: after)
+        let model = ProfilesModel(cli: fake.cli, autoLoad: false)
+        await model.pollRecovery()
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        try encoder.encode(added).write(to: fake.dir.appendingPathComponent("profiles.json"))
+        await model.pollRecovery()
+        await model.pollRecovery()
+        XCTAssertEqual(fake.argv.filter { $0.hasPrefix("profile test") }, ["profile test new"])
+        XCTAssertEqual(model.snapshot, after)
+    }
+
+    func testUncheckedGatewayFailuresAreThrottledIncludingErrorsWithoutSavedState() async throws {
+        for name in ["bad", "crash"] {
+            var clock = epoch
+            var initial = try snapshot([(name, true, nil)])
+            initial.profiles[0].lastSuccessAt = nil
+            var after = initial
+            after.profiles[0].available = false
+            after.profiles[0].unavailableAt = ISO8601DateFormatter().string(from: epoch)
+            let fake = try fake(initial, after: after)
+            let model = ProfilesModel(cli: fake.cli, autoLoad: false, now: { clock })
+            await model.pollRecovery()
+            XCTAssertEqual(model.snapshot?.profiles[0].available, name == "bad" ? false : true)
+            clock = clock.addingTimeInterval(1799)
+            await model.pollRecovery()
+            XCTAssertEqual(fake.argv.filter { $0.hasPrefix("profile test") }.count, 1, name)
+            clock = clock.addingTimeInterval(1)
+            await model.pollRecovery()
+            XCTAssertEqual(fake.argv.filter { $0.hasPrefix("profile test") }.count, 2, name)
+        }
+    }
+
+    func testUncheckedChecksHonorSwitchDisabledProfilesAccountsAndGatewayType() async throws {
+        var initial = try snapshot([("disabled", true, nil), ("account", true, nil),
+                                    ("codex", true, nil), ("native", true, nil), ("new", true, nil)])
+        for index in initial.profiles.indices { initial.profiles[index].lastSuccessAt = nil }
+        initial.profiles[0].disabled = true
+        initial.profiles[1].accountDisabled = true
+        initial.profiles[2].backend = "codex"
+        initial.profiles[3].authMode = "native"
+        var after = initial
+        after.profiles[4].lastSuccessAt = ISO8601DateFormatter().string(from: epoch)
+        let fake = try fake(initial, after: after)
+        let model = ProfilesModel(cli: fake.cli, autoLoad: false)
+        model.checksBlocked = { true }
+        await model.pollRecovery()
+        XCTAssertEqual(fake.argv, ["profiles --json"])
+        model.checksBlocked = { false }
+        await model.pollRecovery()
+        XCTAssertEqual(fake.argv.filter { $0.hasPrefix("profile test") }, ["profile test new"])
+    }
+
+    func testManualBatchStillOnlyChecksUnavailableWhileSingleCanCheckUnchecked() async throws {
+        var initial = try snapshot([("new", true, nil), ("verified", true, nil), ("bad", false, epoch)])
+        initial.profiles[0].lastSuccessAt = nil
+        let fake = try fake(initial)
+        let model = ProfilesModel(cli: fake.cli, autoLoad: false)
+        model.setSnapshotForTesting(initial)
+        await model.testUnavailable()
+        XCTAssertEqual(fake.argv.filter { $0.hasPrefix("profile test") }, ["profile test bad"])
+        let succeeded = await model.test("new")
+        XCTAssertTrue(succeeded)
+        XCTAssertEqual(fake.argv.filter { $0.hasPrefix("profile test") }, ["profile test bad", "profile test new"])
+    }
+
+    func testAutomaticBatchHonorsRereadSuccessAndDisabledAccount() async throws {
+        var initial = try snapshot([("first", true, nil), ("verified", true, nil), ("disabled", true, nil)])
+        for index in initial.profiles.indices { initial.profiles[index].lastSuccessAt = nil }
+        var after = initial
+        after.profiles[0].lastSuccessAt = ISO8601DateFormatter().string(from: epoch)
+        after.profiles[1].lastSuccessAt = ISO8601DateFormatter().string(from: epoch)
+        after.profiles[2].accountDisabled = true
+        let fake = try fake(initial, after: after)
+        let model = ProfilesModel(cli: fake.cli, autoLoad: false)
+        await model.pollRecovery()
+        XCTAssertEqual(fake.argv, ["profiles --json", "profile test first", "profiles --json"])
+        XCTAssertEqual(model.snapshot, after)
     }
 
     func testBatchContinuesAfterUnexpectedFailureAndManualChecksFreshUnavailable() async throws {
@@ -222,7 +326,8 @@ final class ProfileRecoveryTests: XCTestCase {
     }
 
     func testStartupPollingReloadsThenProbesWithoutASettingsWindow() async throws {
-        let initial = try snapshot([("hold", false, epoch.addingTimeInterval(-1801))])
+        var initial = try snapshot([("hold", true, nil)])
+        initial.profiles[0].lastSuccessAt = nil
         let fake = try fake(initial)
         let model = ProfilesModel(cli: fake.cli, refreshInterval: 0.02, now: { self.epoch })
         try await waitUntil { fake.argv.contains("profile test hold") }
@@ -231,6 +336,27 @@ final class ProfileRecoveryTests: XCTestCase {
         try await waitUntil { !model.busy }
         XCTAssertEqual(model.snapshot, initial)
         XCTAssertNil(model.actionError)
+    }
+
+    func testUncheckedAutomaticProbeUsesSerialLaneAndCancelStopsRemainingChecks() async throws {
+        var initial = try snapshot([("hold", true, nil), ("later", true, nil)])
+        for index in initial.profiles.indices { initial.profiles[index].lastSuccessAt = nil }
+        let fake = try fake(initial)
+        let model = ProfilesModel(cli: fake.cli, autoLoad: false)
+        let task = Task { await model.pollRecovery() }
+        try await waitUntil { fake.argv.contains("profile test hold") }
+        await model.pollRecovery()
+        await model.testUnavailable()
+        let duplicate = await model.test("hold")
+        let reload = await model.reload()
+        XCTAssertFalse(duplicate || reload)
+        model.cancelTests()
+        await task.value
+        XCTAssertEqual(fake.argv, ["profiles --json", "profile test hold"])
+        XCTAssertEqual(model.snapshot, initial)
+        XCTAssertNil(model.actionError)
+        XCTAssertFalse(model.busy)
+        XCTAssertTrue(model.testing.isEmpty)
     }
 
     func testCancelBeforeQueuedBatchStartsAllowsAnotherBatch() async throws {

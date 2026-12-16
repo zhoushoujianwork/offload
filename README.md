@@ -143,9 +143,14 @@ profiles and disabled profiles.
 
 Claude gateways show availability without a balance estimate. A successful CLI
 run or manual check records `last_success_at` for that configuration. Existing
-gateways start unchecked until a matching success is recorded. The app rechecks
-unavailable profiles every 30 minutes while enabled. Manual checks make a small
-real model request and may incur a charge. Unchecked gateways remain eligible
+gateways start unchecked until a matching success is recorded. While enabled, the
+app automatically checks available, enabled Claude gateways without a recorded
+success on startup and when newly added profiles appear in polling. Once a success
+is recorded, healthy gateways are skipped. Failures, including errors that cannot
+be saved, retry at most once per gateway every 30 minutes during that app session;
+unavailable profiles also retain the 30-minute recovery schedule. Automatic and
+manual checks make a small real model request and may incur a charge. The manual
+batch checks unavailable profiles only. Unchecked gateways remain eligible
 after verified choices in an unpinned caller pool.
 
 ### Subscription usage
@@ -294,4 +299,4 @@ force-kills the app. [Development updates →](docs/guide.md#fast-local-developm
 
 [MIT License](LICENSE)
 
-macOS App 运行期间会自动串行复测失效的 profile：启动时先刷新列表，失效至少 30 分钟后才尝试，此后每项至少间隔 30 分钟。关闭设置窗口不影响复测；没有失效项时不会发起模型调用。**Offload 总开关关闭时（设置 > Offload，或 `offload disable`）自动复测和手动 Check profile 都不会启动，也不会产生模型调用；重新开启后恢复。**仅关闭设置窗口、退出界面或停用 Agent 技能都不能代替总开关。设置中的 **Check profile** 可检查任意 profile，**Check all unavailable** 可立即检查所有失效项（会产生最小真实模型调用），并显示进度及取消按钮；取消不会由 App 改写可用状态。
+macOS App 运行期间会自动串行检测 profile：启动及轮询发现新增配置时，会检测已启用、可用且没有 `last_success_at` 成功记录的 Claude 代理；成功后只要仍可用便不再重复检测。失效项至少等待 30 分钟才复测，此后每项至少间隔 30 分钟；未能落盘的检测异常也会在本次 App 运行期间限频 30 分钟。自动检测会发起最小真实模型调用，可能计费。关闭设置窗口不影响检测；没有待检测代理或到期失效项时不会发起模型调用。**Offload 总开关关闭时（设置 > Offload，或 `offload disable`）自动检测和手动 Check profile 都不会启动，也不会产生模型调用；重新开启后恢复。**停用的 profile 或账号不会自动检测。仅关闭设置窗口、退出界面或停用 Agent 技能都不能代替总开关。设置中的 **Check profile** 可检查任意 profile，**Check all unavailable** 仍只立即检查失效项（会产生最小真实模型调用），并显示进度及取消按钮；取消不会由 App 改写可用状态。
