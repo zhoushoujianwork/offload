@@ -14,8 +14,8 @@
 // it fails in a way that makes old choices unsafe (rejected credentials, a
 // signed-out account), the provider reports unavailable and offers nothing.
 //
-// Model keys are Backend+":"+raw ID. Models with the same raw ID aggregate only
-// within one backend. A raw ID shared by several backends is never merged.
+// Exact IDs aggregate within one backend. Floating aliases stay attached to
+// their provider, and a raw ID shared by several backends is never merged.
 //
 // JSON contract (snake_case, schema_version 1). No field carries a credential,
 // a gateway URL, a private path or a credential fingerprint:
@@ -121,7 +121,7 @@ func (p Provider) available() bool {
 
 // Model is one model, aggregated over the providers of one backend.
 type Model struct {
-	// ID is the key Backend+":"+RawModelID.
+	// ID qualifies RawModelID by backend, and floating aliases by provider.
 	ID string `json:"id"`
 	// Name is the first provider display name in provider order, else the raw ID.
 	Name string `json:"name"`

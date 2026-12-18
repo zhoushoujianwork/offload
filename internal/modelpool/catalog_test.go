@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/zhoushoujianwork/offload/internal/config"
+	"github.com/zhoushoujianwork/offload/internal/worker"
 )
 
 func TestGatewayCatalogKeepsAccountGroupsAndInvalidatesChangedCredentials(t *testing.T) {
@@ -76,6 +77,23 @@ func TestGatewayCatalogKeepsAccountGroupsAndInvalidatesChangedCredentials(t *tes
 	paused := get(true)
 	if _, err := paused.Offers("claude:alpha"); !errors.Is(err, ErrModelUnavailable) || calls.Load() != 4 {
 		t.Fatalf("paused provider queried or eligible: error %v, calls %d", err, calls.Load())
+	}
+}
+
+func TestFloatingAliasesAreProviderSpecific(t *testing.T) {
+	first := Provider{Backend: "claude", ID: "gateway:a", Name: "A"}
+	second := Provider{Backend: "claude", ID: "gateway:b", Name: "B"}
+	alias := worker.ModelChoice{ID: "claude-sonnet-latest", Name: "Sonnet"}
+	firstID, _ := modelIdentity(first, alias)
+	secondID, _ := modelIdentity(second, alias)
+	if firstID == secondID {
+		t.Fatal("floating alias was merged across gateways")
+	}
+	exact := worker.ModelChoice{ID: "claude-sonnet-5-5", Name: "Sonnet 5.5"}
+	firstID, _ = modelIdentity(first, exact)
+	secondID, _ = modelIdentity(second, exact)
+	if firstID != secondID {
+		t.Fatal("exact model ID was not shared")
 	}
 }
 

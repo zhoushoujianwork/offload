@@ -691,6 +691,7 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	} else {
 		rec = runExecution(ctx, o)
 		if boundModel != nil {
+			modelroute.NoteResult(*boundModel, rec, time.Now())
 			rec.ModelRouteID, rec.ModelProviderID, rec.RoutedProfileFingerprint = info.ModelRouteID, info.ModelProviderID, info.ProfileFingerprint
 		}
 	}
@@ -715,7 +716,7 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	}
 	if rec.Status != "ok" && !authLost && !rolledBack {
 		_, category := config.ClassifyFailure(rec.ErrorKind, rec.Error+"\n"+rec.Result)
-		if boundModel == nil || category != "model not available" {
+		if boundModel == nil || category != "model not available" && rec.ErrorKind != "quota_exhausted" {
 			recordRunFailure(config.Path(), rec.Profile, rec.ErrorKind, rec.Error+"\n"+rec.Result)
 		}
 	} else if rec.Status == "ok" {

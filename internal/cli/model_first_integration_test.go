@@ -171,7 +171,7 @@ fi
 	invocations := filepath.Join(t.TempDir(), "attempts")
 	t.Setenv("MODEL_TEST_LOG", invocations)
 	events := filepath.Join(t.TempDir(), "events.jsonl")
-	code, out, stderr := runCLI("-m", "claude:same-model", "-d", work, "-json", "--events-file", events, "test fallback")
+	code, out, stderr := runCLI("--model", "same-model", "-d", work, "-json", "--events-file", events, "test fallback")
 	var result history.Record
 	if err := json.Unmarshal([]byte(out), &result); code != 0 || err != nil {
 		t.Fatalf("routed run: code=%d decode=%v stderr=%s", code, err, stderr)
@@ -199,9 +199,24 @@ fi
 	if starts != 1 || finals != 1 {
 		t.Fatalf("expected one logical start/final, got %d/%d", starts, finals)
 	}
+	code, out, stderr = runCLI("resume", "--id", result.RunID, "--json")
+	var resumed history.Record
+	if err := json.Unmarshal([]byte(out), &resumed); code != 0 || err != nil || resumed.ModelProviderID != "gateway:b" {
+		t.Fatalf("CLI continuation did not keep the original account: code=%d decode=%v stderr=%s", code, err, stderr)
+	}
+	if code, _, errText := runCLI("models", "gateway", "disable", "b"); code != 0 {
+		t.Fatalf("pause gateway: %s", errText)
+	}
+	if code, _, _ := runCLI("-r", result.Session, "-json", "try paused account"); code == 0 {
+		t.Fatal("CLI continuation failed over to a different account")
+	}
+	if code, _, errText := runCLI("models", "gateway", "enable", "b"); code != 0 {
+		t.Fatalf("activate gateway: %s", errText)
+	}
 	if err := os.Remove(invocations); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("MODEL_TEST_TOOL", "1")
 	if code, _, _ := runCLI("-m", "claude:same-model", "-d", work, "-json", "record tool activity"); code == 0 {
 		t.Fatal("task succeeded unexpectedly after tool activity and quota failure")

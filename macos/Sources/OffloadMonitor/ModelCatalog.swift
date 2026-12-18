@@ -63,7 +63,7 @@ enum ModelCatalogError: Error, Equatable {
 }
 
 struct ModelProviderCatalogState: Decodable {
-    let id: String
+    let id: String?
     let status: String
 }
 

@@ -2,6 +2,7 @@ package modelpool
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -66,14 +67,15 @@ func Discover(ctx context.Context, path string, cfg *config.Config, dir string, 
 	for index, provider := range providers {
 		balance := quota.ModelsForProfile(provider.Profile, now)
 		for _, choice := range results[index] {
-			id := provider.Backend + ":" + choice.ID
+			id, name := modelIdentity(provider, choice)
 			model, exists := models[id]
 			if !exists {
-				model = Model{ID: id, Name: choice.Name, RawModelID: choice.ID, Backend: provider.Backend}
+				model = Model{ID: id, Name: name, RawModelID: choice.ID, Backend: provider.Backend}
 			}
 			model.Providers++
 			if provider.available() {
-				if balance(choice.ID).Status != "exhausted" {
+				if balance(choice.ID).Status != "exhausted" &&
+					quota.ModelRetryAt(provider.ID, choice.ID, provider.Profile, now).IsZero() {
 					model.Available++
 				}
 				catalog.offers[id] = append(catalog.offers[id], Offer{ModelID: id, RawModelID: choice.ID, Provider: provider})
@@ -86,6 +88,28 @@ func Discover(ctx context.Context, path string, cfg *config.Config, dir string, 
 	}
 	sort.Slice(catalog.Models, func(i, j int) bool { return catalog.Models[i].ID < catalog.Models[j].ID })
 	return catalog, nil
+}
+
+// A floating alias can point at different model versions on different
+// gateways. Keep those selections provider-specific until the catalog names
+// a concrete model. The published ID is still passed unchanged to the backend.
+func modelIdentity(p Provider, choice worker.ModelChoice) (string, string) {
+	id := p.Backend + ":" + choice.ID
+	raw := strings.ToLower(choice.ID)
+	if i := strings.LastIndexAny(raw, "/:"); i >= 0 {
+		raw = raw[i+1:]
+	}
+	switch raw {
+	case "default", "auto", "sonnet", "opus", "haiku":
+	default:
+		if !strings.HasSuffix(raw, "-latest") && !strings.HasSuffix(raw, "-default") {
+			return id, choice.Name
+		}
+	}
+	digest := sha256.Sum256([]byte(p.ID))
+	suffix := fmt.Sprintf("@%x", digest[:8])
+	id = id[:min(len(id), config.MaxModelIDBytes-len(suffix))]
+	return id + suffix, choice.Name + " · " + p.Name
 }
 
 // Model resolves a qualified ID, or an unqualified ID that one backend lists.

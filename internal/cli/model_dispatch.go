@@ -130,6 +130,7 @@ func (plan *cliModelDispatch) run(ctx context.Context, initial worker.Opts, regi
 		}
 		last = o
 		result = runExecution(ctx, o)
+		modelroute.NoteResult(offer, result, time.Now())
 		result.ModelRouteID, result.ModelProviderID, result.RoutedProfileFingerprint = route.ModelRouteID, route.ModelProviderID, route.ProfileFingerprint
 		result.ProfileSwitches = switches
 		var canRetry bool

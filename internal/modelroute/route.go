@@ -43,10 +43,15 @@ func Select(offers []modelpool.Offer, need Requirements, now time.Time) ([]model
 			continue
 		}
 		q := quota.ForProfile(p, offer.RawModelID, now)
-		if q.Status == "exhausted" {
+		holdUntil := quota.ModelRetryAt(offer.Provider.ID, offer.RawModelID, p, now)
+		if q.Status == "exhausted" || !holdUntil.IsZero() {
 			exhausted = true
-			if q.RetryAt != nil && (earliest == nil || q.RetryAt.Before(*earliest)) {
-				earliest = q.RetryAt
+			retryAt := holdUntil
+			if q.RetryAt != nil && q.RetryAt.After(retryAt) {
+				retryAt = *q.RetryAt
+			}
+			if !retryAt.IsZero() && (earliest == nil || retryAt.Before(*earliest)) {
+				earliest = &retryAt
 			}
 			continue
 		}
@@ -57,7 +62,7 @@ func Select(offers []modelpool.Offer, need Requirements, now time.Time) ([]model
 	}
 	if len(candidates) == 0 {
 		if earliest != nil {
-			return nil, fmt.Errorf("%w; earliest known reset %s", ErrExhausted, earliest.Format(time.RFC3339))
+			return nil, fmt.Errorf("%w; earliest retry %s", ErrExhausted, earliest.Format(time.RFC3339))
 		}
 		if exhausted {
 			return nil, ErrExhausted
@@ -73,6 +78,12 @@ func Select(offers []modelpool.Offer, need Requirements, now time.Time) ([]model
 		out = append(out, item.offer)
 	}
 	return out, nil
+}
+
+func NoteResult(offer modelpool.Offer, rec history.Record, now time.Time) {
+	if rec.ErrorKind == "quota_exhausted" {
+		quota.NoteModelQuota(offer.Provider.ID, offer.RawModelID, offer.Provider.Profile, now)
+	}
 }
 
 // RetryReason reports a safe startup rejection. The caller must also exclude

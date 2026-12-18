@@ -203,6 +203,7 @@ func runModelOffer(ctx context.Context, cfg *config.Config, req Request, offer m
 	}
 	var record history.Record
 	if len(result.RawRecord) > 0 && json.Unmarshal(result.RawRecord, &record) == nil {
+		modelroute.NoteResult(offer, record, time.Now())
 		record.ModelRouteID, record.ModelProviderID, record.RoutedProfileFingerprint = binding.ModelID, binding.ProviderID, binding.RuntimeDigest
 		record.ProfileSwitches = switches
 		result.RawRecord, _ = json.Marshal(record)
