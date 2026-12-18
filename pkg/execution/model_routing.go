@@ -69,8 +69,12 @@ func ListModelProviders(ctx context.Context, path string, req Request, refresh b
 		}
 		for _, offer := range eligible {
 			p := offer.Provider
+			name := p.DisplayName
+			if name == "" {
+				name = p.Name
+			}
 			pairs = append(pairs, ModelProvider{ModelID: model.ID, ModelName: model.Name,
-				ProviderID: p.ID, ProviderName: p.Name, Backend: p.Backend})
+				ProviderID: p.ID, ProviderName: name, Backend: p.Backend})
 		}
 	}
 	return pairs, nil

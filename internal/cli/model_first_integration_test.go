@@ -308,12 +308,19 @@ func TestSDKPinsModelProviderWithoutFallback(t *testing.T) {
 		}
 	}
 	configure(false)
+	setTestAccountModels(t, "gateway:east", "", "claude:same-model")
+	setTestAccountModels(t, "gateway:west", "West gateway", "claude:same-model")
 	req := execution.Request{Task: "isolated SDK task", Directory: work, Model: "claude:same-model",
 		ToolsDisabled: true, Native: &execution.NativeControls{CallerContext: true, Extraction: true}}
 	pairs, err := execution.ListModelProviders(t.Context(), config.Path(), req, false)
 	raw, _ := json.Marshal(pairs)
 	if err != nil || len(pairs) != 2 || strings.Contains(string(raw), "test-secret") || strings.Contains(string(raw), gateway.URL) {
 		t.Fatalf("unexpected redacted catalog: pair count %d, error %v", len(pairs), err)
+	}
+	for _, pair := range pairs {
+		if pair.ProviderID == "gateway:west" && pair.ProviderName != "West gateway" {
+			t.Fatalf("SDK did not report the edited provider display name: %+v", pair)
+		}
 	}
 	req.ProviderID = "gateway:west"
 	res, err := execution.RunModel(t.Context(), config.Path(), req)
@@ -333,6 +340,11 @@ func TestSDKPinsModelProviderWithoutFallback(t *testing.T) {
 		t.Fatal("continuation accepted a conflicting provider")
 	}
 	req.ModelBinding = nil
+	setTestAccountModels(t, "gateway:east", "")
+	if _, err := execution.RunModel(t.Context(), config.Path(), req); !errors.Is(err, execution.ErrModelProviderUnavailable) {
+		t.Fatalf("provider with the selected model unchecked: %v", err)
+	}
+	setTestAccountModels(t, "gateway:east", "", "claude:same-model")
 	configure(true)
 	if _, err := execution.RunModel(t.Context(), config.Path(), req); !errors.Is(err, execution.ErrModelProviderUnavailable) {
 		t.Fatalf("disabled provider: %v", err)
