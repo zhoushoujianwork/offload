@@ -27,6 +27,11 @@ const (
 // Discover refreshes eligible account catalogs and aggregates identical model
 // IDs within each backend. Catalog failures are reported per provider.
 func Discover(ctx context.Context, path string, cfg *config.Config, dir string, refresh bool) (Catalog, error) {
+	return DiscoverForProvider(ctx, path, cfg, dir, refresh, "")
+}
+
+// DiscoverForProvider limits catalog requests to the selected provider when set.
+func DiscoverForProvider(ctx context.Context, path string, cfg *config.Config, dir string, refresh bool, providerID string) (Catalog, error) {
 	if !filepath.IsAbs(path) {
 		return Catalog{}, ErrConfigPath
 	}
@@ -37,6 +42,9 @@ func Discover(ctx context.Context, path string, cfg *config.Config, dir string, 
 		return Catalog{}, err
 	}
 	providers := Providers(cfg)
+	if providerID != "" {
+		providers = slices.DeleteFunc(providers, func(p Provider) bool { return p.ID != providerID })
+	}
 	results := make([][]worker.ModelChoice, len(providers))
 	discovery, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
