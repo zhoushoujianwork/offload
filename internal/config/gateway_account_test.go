@@ -26,6 +26,38 @@ const gatewayCfg = `{"default":"legacy","future":{"keep":true},"caller_defaults"
  "native":{"auth_mode":"native","model":"m7"},
  "cx":{"backend":"codex","model":"c"}}}`
 
+func TestUpdateGatewayRotatesTheGroupWithLegacyModelsIntact(t *testing.T) {
+	path := writeCfg(t, gatewayCfg)
+	before, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := before.Profiles["legacy"]
+	to := from
+	to.BaseURL, to.Token, to.TokenCmd = "https://rotated.example", "rotated-key", ""
+	if err := UpdateGatewayConnection(path, "legacy", from, to); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, old := range before.Profiles {
+		got := after.Profiles[name]
+		if name == "legacy" || name == "twin" {
+			if got.Model != old.Model || !got.SameGatewayAccount(to) || !reflect.DeepEqual(got.Aliases, old.Aliases) {
+				t.Fatalf("mapped gateway profile lost its binding: %s", name)
+			}
+		} else if !reflect.DeepEqual(got, old) {
+			t.Fatalf("unrelated profile changed: %s", name)
+		}
+	}
+	saved := readFile(t, path)
+	if err := UpdateGatewayConnection(path, "legacy", from, to); err == nil || readFile(t, path) != saved {
+		t.Fatal("a stale credential update was accepted")
+	}
+}
+
 func addAccount(t *testing.T, path, name string, p Profile) error {
 	t.Helper()
 	p.GatewayAccount = true

@@ -17,7 +17,21 @@ To install from a source checkout, run `go install .` in that checkout. If an ol
 
 ## Configuration
 
-Run `offload config`, select **Profile**, then **Add profile** to save a bundle and use it immediately. This also works before a configuration file exists. Or create `~/.config/offload/config.json` (chmod 600):
+Register native accounts with `offload accounts login` or add a Claude gateway in **Settings → 账号**. A gateway registration needs an address and a token or token command. It serves every model in its published catalog. Pausing an account removes it from model selection until it is enabled again.
+
+```sh
+offload models gateway save --json <<'JSON'
+{"name":"work-gateway","create":true,"base_url":"https://gateway.example","auth_mode":"token_cmd","secret":"security find-generic-password -s offload-work -w"}
+JSON
+offload models gateway disable work-gateway
+offload models gateway enable work-gateway
+```
+
+Run `offload models --json --refresh` for the current catalog. Use `offload config` or **Settings → 模型** to choose a default, or set it with `offload models default MODEL_ID`. Set a caller override with `offload models default --caller CALLER MODEL_ID` and remove it with `--clear`. For a task, `offload --model MODEL_ID "task"` selects a catalog model. A backend-qualified ID from the catalog also works with `-m`. New scheduled tasks use `offload schedule add -m MODEL_ID` alongside their schedule arguments.
+
+Offload selects an enabled account that offers the model and supports the requested execution capabilities. Known quota is used when ranking accounts. Safe retries stay within the selected model, and a continuation uses its recorded account and backend. The Go SDK provides `execution.ListModels` and `execution.RunModel`. Supply the returned `ModelBinding` to continue a model-routed SDK session.
+
+Legacy Profiles are available under **Default model → Legacy profile settings** in `offload config`. Existing `-p PROFILE -m MODEL` commands and saved tasks retain their Profile behavior. The following is a legacy configuration example for `~/.config/offload/config.json` (chmod 600):
 
 ```json
 {
@@ -88,7 +102,7 @@ By default, Codex runs with `--dangerously-bypass-approvals-and-sandbox` for bot
 
 Interrupted Codex runs retain progress and a resume command. Automatic tool-less salvage is supported only for Claude.
 
-### Discover and select a model for one run
+### Override a model on a legacy profile
 
 ```sh
 offload profiles --json
@@ -136,7 +150,7 @@ offload default --caller claude --clear         # remove the mapping; the caller
 
 The profile may be an alias; the canonical name is saved. The caller follows the `--caller` rules (lowercase `[a-z0-9][a-z0-9._-]{0,63}`; `unspecified` is refused). `--clear` removes only that caller's entry, keeps every other config field, and succeeds without changing the file when the caller has no mapping. It also clears a mapping to a profile that was deleted by hand. Like showing, clearing prints the profile the caller now uses.
 
-In the macOS App, **Settings > Profiles** has a **Caller defaults** section with one picker for Codex (`--caller codex`) and one for Claude (`--caller claude`). Each lists **Follow global default** (with the configured default named) and every enabled profile. Choosing one runs the commands above at once and refreshes the list; the pickers are disabled while another profile action runs. A saved mapping to a disabled or missing profile stays selected and is labelled "(disabled)" or "(not found)" instead of being replaced. The App edits only the Codex and Claude callers; use the CLI for other caller IDs. The routing rules below apply unchanged: the run must pass the caller ID, and `-p` or `OFFLOAD_PROFILE` still override the mapping.
+In the macOS App, **Settings → 模型** manages the global model and per-caller model defaults. To keep or edit a legacy caller Profile mapping, use the legacy CLI commands above. Existing mappings are used for calls where model routing has no applicable selection.
 
 New runs choose the profile in this order: `-p`; the profile a resumed session or named thread is bound to; `OFFLOAD_PROFILE`; the default mapped to an **explicitly supplied** `--caller`; the global default. A run without `--caller`, or with a caller that has no mapping, uses the global default; `unspecified` never matches. A mapped profile that is missing or disabled fails the run instead of falling back; one that is only marked unavailable is still selected, like `-p`. Resuming (`-r`, `-thread`, `offload resume`) keeps the session's original profile after any default changes. A profile that a caller default names cannot be disabled or deleted until that caller points elsewhere.
 
@@ -232,7 +246,7 @@ Use the up/down arrow keys to choose an item and Enter to confirm. Each change i
 
 The **Offload level** setting uses a horizontal slider. Press Left/Right to choose **Less offload** (`basic`) or **More offload** (`proactive`), then Enter to apply. More offload shifts more work away from the caller model: it also delegates implementation, tests, and documentation after the main agent designs the change. Less offload covers research, code lookup, and mechanical changes. The main agent always owns design and final review. Actual caller token savings depend on the task and coordination overhead; this is a work-sharing setting, not a measured savings percentage. Existing mode values and CLI commands remain compatible.
 
-The main menu contains **Profile**, **Offload level**, and **Exit**. Profile lists saved bundles with their backend, model, and explicit reasoning and Fast settings. Enter on a saved bundle immediately selects it for the next task. **Add profile** collects a new bundle; **Edit current profile** updates the saved default's backend-specific fields while keeping its name and backend. There is no separate model setting. Long menu items shorten to fit the terminal width. An `OFFLOAD_PROFILE` shell override is shown separately and still takes precedence.
+The main menu contains **Model**, **Offload level**, and **Exit**. **Model** lists available catalog choices and account counts, with options to refresh the catalog, clear the default model, or open legacy Profile settings. The legacy submenu maintains saved bundles, backend settings and the legacy default Profile. The terminal shows an active `OFFLOAD_PROFILE` shell override separately.
 
 Codex models may be empty to inherit the native default. Claude gateway profiles require an HTTP(S) base URL, model, and token command or masked API token. Configuration never executes the token command. Editing can keep current authentication without displaying it, or replace it. A completed wizard saves the entire bundle atomically; Ctrl-C at any step leaves configuration unchanged.
 
@@ -461,7 +475,7 @@ A task is addressed by its id (`t-xxxxxxxx`), its `--name`, or an unambiguous id
 
 **Timezones.** `--tz` takes an IANA name and is stored with the task, so the schedule means the same thing on any machine. It defaults to the machine's zone, detected from `$TZ` or `/etc/localtime`; if that fails, `add` asks for `--tz`. `Local` is refused. Cron times follow the zone's daylight-saving rules: a wall-clock time that does not exist (spring forward) is skipped that day, and one that occurs twice (fall back) runs once, at its first occurrence. `show`, `list` and `--json` print the next run in the task's zone (`next_run_local`) and in UTC (`next_run`).
 
-**What a run is.** Each occurrence starts an ordinary `offload -json` process with the saved prompt (sent on stdin), working directory, `--add-dir`, profile, model, `-w`, execution policy, timeouts and tool options. It therefore uses the normal worker lifecycle: the machine-wide worker limit (`limits.max_workers`) queues scheduled runs with everything else, and `offload status`, `watch`, `ls` and `stats` see them. Each run's `caller_run_id` is `sched:<task id>:<run id>`. A task stores only the profile **name**. The token is read through `token_cmd` or `token` in the profile when the run starts, and is never copied into the schedule files. If the profile is later renamed or deleted, the run fails with a normal "unknown profile" result. Without `-p`, the default profile at run time applies.
+**What a run is.** Each occurrence starts an ordinary `offload -json` process with the saved prompt (sent on stdin), working directory, additional directories, routing options, execution policy and timeouts. Each run's `caller_run_id` is `sched:<task id>:<run id>`. A new schedule with `-m MODEL_ID` and no `-p` selects a supporting account at the start of each occurrence. With neither option it inherits the global default. Old saved model overrides and explicit Profile pins retain their original behavior. Account credentials stay in the account configuration.
 
 **Starting the scheduler.** Schedules are stored on disk, but only a running scheduler starts them. `offload schedule start` is a foreground process that checks every 15 seconds (`--interval`). Only one runs per user state directory; a second one exits with an error. Keep it alive with whatever you already use: a terminal multiplexer, `launchd`, `systemd --user`, or `nohup offload schedule start &`. Alternatively run `offload schedule start --once` from cron or a timer: it starts everything due, waits for those runs to finish, and exits. Stopping the scheduler (Ctrl-C or SIGTERM) does not stop runs it already started; the next scheduler records their results when it sees them finished. offload installs no background service and no login item.
 

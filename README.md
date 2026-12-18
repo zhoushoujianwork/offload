@@ -23,11 +23,14 @@ Requires Go 1.24+ and at least one configured local backend CLI.
 
 ```sh
 go install github.com/zhoushoujianwork/offload@latest
-offload config
+offload accounts login codex work
+offload models --refresh
+offload config                           # choose the default model
 offload -d /path/to/project "Find the retry logic. Return file:line references. Do not edit files."
 ```
 
-Use `offload config` to create a profile. For a Codex profile using your existing
+The macOS App also registers accounts and Claude gateways in Settings → 账号.
+For a legacy Codex profile using your existing
 sign-in, you can also run:
 
 ```sh
@@ -36,7 +39,7 @@ offload profile save --json <<'JSON'
 JSON
 ```
 
-Creating a profile selects it as the default. New features may require building
+Creating a Profile selects the legacy Profile default. New features may require building
 from the current source with `go install .`.
 
 ### Antigravity CLI
@@ -77,6 +80,10 @@ runs have their own permission rules, described in the [guide](docs/guide.md#per
 ## Everyday commands
 
 ```sh
+offload models --json                    # model IDs and the accounts offering them
+offload --model MODEL_ID "Inspect this project without editing files."
+offload models default MODEL_ID          # default for new tasks
+offload models default --caller codex MODEL_ID
 offload profiles                         # list profiles
 offload profile models agy --json        # list IDs accepted by -m for this profile
 offload -p codex -json "Inspect this project without editing files."
@@ -91,10 +98,11 @@ offload stats                            # usage and estimated costs
 default. `OFFLOAD_PROFILE` overrides that default. `offload default --caller <id>
 <name>` sets a profile for runs that pass `--caller <id>`, and `offload default
 --caller <id> --clear` removes it. This is a routing convenience, not access control.
-The macOS App sets the Codex and Claude callers in Settings > Profiles > Caller defaults.
+Set the App’s global and caller model defaults in Settings → 模型. The legacy
+Profile controls are available under 管理旧 Profile.
 Resumes retain their recorded profile and account. Costs are estimates when available, not billing records.
 
-### Multiple defaults for one caller
+### Legacy profile pools
 
 Create profiles using model IDs from `offload profile models <profile> --json`.
 Choose one profile per subscription pool. Offload never infers quota groups from model names.
@@ -106,8 +114,7 @@ offload default --caller codex --json
 offload --caller codex --prefer review "Review the current changes"
 ```
 
-In Settings → Profiles → Caller defaults, choose the primary and use **Pool** to
-add or remove alternatives. Setting a single profile from the CLI replaces the pool.
+Setting a single legacy Profile from the CLI replaces its pool.
 The agent reads the ordered candidates and selects an available profile for the task.
 Without a preference the primary goes first. On an explicit quota error before any
 tool call, Offload tries each remaining available candidate once in configured order

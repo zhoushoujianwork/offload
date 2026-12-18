@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 	"text/template"
 	"unicode"
 
@@ -183,6 +186,13 @@ func settingsConfig() (*config.Config, string, error) {
 }
 
 func runSettings(p settingsPrompt, stdout, stderr io.Writer) int {
+	return runSettingsMenu(p, stdout, stderr, "Model", func(cfg *config.Config) string {
+		return cfg.DefaultModel
+	}, settingsModel)
+}
+
+func runSettingsMenu(p settingsPrompt, stdout, stderr io.Writer, title string,
+	current func(*config.Config) string, edit func(settingsPrompt, *config.Config) error) int {
 	cursor := 0
 	fmt.Fprintf(stdout, "\nOffload settings\nConfiguration: %s\n", config.Path())
 	fmt.Fprintln(stdout, "Up/Down: select   Enter: apply   Ctrl-C: back/exit")
@@ -199,7 +209,7 @@ func runSettings(p settingsPrompt, stdout, stderr io.Writer) int {
 			return fail(stderr, err)
 		}
 		fmt.Fprintf(stdout, "Offload globally disabled: %t (offload disable / enable)\n", disabled)
-		choices := []string{"Profile: " + firstNonEmpty(cfg.Default, "(not configured)"), "Offload level: " + offloadLevelLabel(mode), "Exit"}
+		choices := []string{title + ": " + firstNonEmpty(current(cfg), "(not configured)"), "Offload level: " + offloadLevelLabel(mode), "Exit"}
 		selected, err := settingsChoice(p, "Settings", choices, cursor)
 		if settingsCancelled(err) {
 			return 0
@@ -210,7 +220,7 @@ func runSettings(p settingsPrompt, stdout, stderr io.Writer) int {
 		cursor = selected
 		switch selected {
 		case 0:
-			err = settingsProfile(p, cfg)
+			err = edit(p, cfg)
 		case 1:
 			err = settingsMode(p, mode, stderr)
 		case 2:
@@ -218,6 +228,48 @@ func runSettings(p settingsPrompt, stdout, stderr io.Writer) int {
 		}
 		if err != nil && !settingsCancelled(err) {
 			fmt.Fprintln(stderr, "offload:", err)
+		}
+	}
+}
+
+func settingsModel(p settingsPrompt, cfg *config.Config) error {
+	refresh := false
+	for {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		catalog, err := readModelCatalog(ctx, cfg, refresh)
+		stop()
+		var labels, ids []string
+		cursor := 0
+		for _, model := range catalog.Models {
+			if model.Available == 0 {
+				continue
+			}
+			if model.ID == cfg.DefaultModel {
+				cursor = len(labels)
+			}
+			labels = append(labels, fmt.Sprintf("%s · %s · %d/%d accounts", model.Name, model.Backend, model.Available, model.Providers))
+			ids = append(ids, model.ID)
+		}
+		label := "Default model"
+		if err != nil || len(ids) == 0 {
+			label = "Default model (no available catalog choices)"
+		}
+		labels = append(labels, "Refresh catalog", "Clear model default", "Legacy profile settings", "Back")
+		index, err := settingsChoice(p, label, labels, cursor)
+		if err != nil {
+			return err
+		}
+		switch {
+		case index < len(ids):
+			return config.SetModelDefault(config.Path(), "", ids[index])
+		case index == len(ids):
+			refresh = true
+		case index == len(ids)+1:
+			return config.SetModelDefault(config.Path(), "", "")
+		case index == len(ids)+2:
+			return settingsProfile(p, cfg)
+		default:
+			return nil
 		}
 	}
 }
