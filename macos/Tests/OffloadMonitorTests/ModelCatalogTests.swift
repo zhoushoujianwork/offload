@@ -127,6 +127,20 @@ final class ModelCatalogChoiceTests: XCTestCase {
         XCTAssertFalse(ModelCatalogChoice.accepts("codex:gpt-5", current: "claude:opus-4", in: rows))
     }
 
+    func testSavedDottedModelUsesTheSameCountedRowAsTheCanonicalID() throws {
+        let catalog = Data("""
+        {"schema_version":1,"models":[
+          {"id":"claude:claude-opus-5-5","name":"Claude Opus 5.5","providers":2,"available":1,
+           "legacy_alias":"claude-opus-5.5"}
+        ]}
+        """.utf8)
+        let entries = try ModelCatalog.decode(catalog)
+        for id in ["claude:claude-opus-5-5", "claude:claude-opus-5.5", "claude-opus-5.5"] {
+            let rows = make(id, entries: entries)
+            XCTAssertEqual(rows, [ModelCatalogChoice(value: id, title: "Claude Opus 5.5 · 1/2 账号可用", kind: .available)])
+        }
+    }
+
     func testLegacyUnknownSelectionIsPreservedAsCurrentRow() {
         let rows = make("legacy-profile")
         XCTAssertEqual(rows.first, ModelCatalogChoice(value: "legacy-profile", title: "legacy-profile · 当前配置（目录中没有）", kind: .current))

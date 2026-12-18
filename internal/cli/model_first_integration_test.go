@@ -24,8 +24,10 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 		switch r.URL.Path {
 		case "/legacy/v1/models":
 			_, _ = fmt.Fprint(w, `{"data":[{"id":"other-model","display_name":"Other Model"}]}`)
-		case "/east/v1/models", "/west/v1/models":
-			_, _ = fmt.Fprint(w, `{"data":[{"id":"shared-model","display_name":"Shared Model"}]}`)
+		case "/east/v1/models":
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"claude-opus-5.5","display_name":"Claude Opus 5.5"}]}`)
+		case "/west/v1/models":
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5"}]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -48,8 +50,9 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 		code, out, errText := runCLI("models", "--json")
 		var catalog struct {
 			Models []struct {
-				ID        string
-				Available int
+				ID          string
+				LegacyAlias string `json:"legacy_alias"`
+				Available   int
 			}
 		}
 		err := json.Unmarshal([]byte(out), &catalog)
@@ -60,7 +63,15 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 			t.Fatal("model catalog disclosed a configured secret")
 		}
 		for _, model := range catalog.Models {
-			if model.ID == "claude:shared-model" && model.Available == want {
+			if model.ID == "claude:claude-opus-5.5" {
+				t.Fatalf("duplicate Claude Opus 5.5 option: %+v", model)
+			}
+		}
+		for _, model := range catalog.Models {
+			if model.ID == "claude:claude-opus-5-5" && model.Available == want {
+				if model.LegacyAlias != "claude-opus-5.5" {
+					t.Fatalf("picker cannot resolve the previous Claude Opus 5.5 ID: %+v", model)
+				}
 				return
 			}
 		}
@@ -68,7 +79,7 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 			t.Fatalf("expected %d available providers, got %+v", want, catalog.Models)
 		}
 		for _, model := range catalog.Models {
-			if model.ID == "claude:shared-model" && model.Available != 0 {
+			if model.ID == "claude:claude-opus-5-5" && model.Available != 0 {
 				t.Fatalf("disabled providers are still eligible: %+v", model)
 			}
 		}
@@ -82,19 +93,19 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 		return out
 	}
 	checkAvailability(2)
-	cliOK("models", "default", "claude:shared-model", "--json")
+	cliOK("models", "default", "claude:claude-opus-5.5", "--json")
 	var run history.Record
 	if err := json.Unmarshal([]byte(cliOK("-json", "-d", work, "run with the model default")), &run); err != nil {
 		t.Fatal(err)
 	}
-	if run.RequestedModel != "shared-model" || run.ModelRouteID != "claude:shared-model" || run.ModelProviderID == "" {
+	if run.RequestedModel != "claude-opus-5.5" || run.ModelRouteID != "claude:claude-opus-5-5" || run.ModelProviderID == "" {
 		t.Fatalf("routing metadata missing: requested=%q route=%q provider=%q", run.RequestedModel, run.ModelRouteID, run.ModelProviderID)
 	}
 	cliOK("models", "gateway", "disable", "east", "--json")
 	checkAvailability(1)
 	cliOK("-json", "-d", work, "run with one account paused")
 	payload, err := os.ReadFile(native)
-	if err != nil || !strings.Contains(string(payload), "token=west-private") {
+	if err != nil || !strings.Contains(string(payload), "token=west-private") || !strings.Contains(string(payload), "model=claude-opus-5-5") {
 		t.Fatal("new task did not use the remaining account")
 	}
 	cliOK("models", "gateway", "disable", "west", "--json")
@@ -113,7 +124,7 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 	cliOK("-json", "-d", work, "run with the account enabled again")
 	ctx := context.Background()
 	result, err := execution.RunModel(ctx, config.Path(), execution.Request{Task: "SDK model run", Directory: work})
-	if err != nil || result.ModelBinding == nil || result.ModelBinding.ProviderID != "gateway:east" {
+	if err != nil || result.ModelBinding == nil || result.ModelBinding.ProviderID != "gateway:east" || result.ModelBinding.RawModelID != "claude-opus-5.5" {
 		t.Fatalf("SDK did not select the enabled gateway: binding=%+v err=%v", result.ModelBinding, err)
 	}
 	cliOK("models", "gateway", "enable", "west", "--json")
@@ -127,7 +138,7 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 	resumed, err := execution.RunModel(ctx, config.Path(), execution.Request{
 		Task: "SDK continuation", Directory: work, ModelBinding: result.ModelBinding,
 	})
-	if err != nil || resumed.ModelBinding == nil || resumed.ModelBinding.ProviderID != "gateway:east" {
+	if err != nil || resumed.ModelBinding == nil || resumed.ModelBinding.ProviderID != "gateway:east" || resumed.ModelBinding.RawModelID != "claude-opus-5.5" {
 		t.Fatalf("SDK did not continue on the original account: binding=%+v err=%v", resumed.ModelBinding, err)
 	}
 	cliOK("-p", "old", "-json", "-d", work, "invoke an old pinned profile")
