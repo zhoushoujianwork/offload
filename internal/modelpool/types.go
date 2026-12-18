@@ -15,7 +15,10 @@
 // signed-out account), the provider reports unavailable and offers nothing.
 //
 // Exact IDs aggregate within one backend. Floating aliases stay attached to
-// their provider, and a raw ID shared by several backends is never merged.
+// their provider, and a raw ID shared by several backends is never merged. The
+// one exception is the Claude 5.5 gateway trio (opus, sonnet, haiku): the dotted
+// and hyphenated spellings share one model keyed by the hyphenated ID, while each
+// Offer keeps the ID its gateway published.
 //
 // JSON contract (snake_case, schema_version 1). No field carries a credential,
 // a gateway URL, a private path or a credential fingerprint:
@@ -125,9 +128,13 @@ type Model struct {
 	ID string `json:"id"`
 	// Name is the first provider display name in provider order, else the raw ID.
 	Name string `json:"name"`
-	// RawModelID is exactly what the provider published and what the worker needs.
+	// RawModelID is what the provider published and the worker needs. A merged
+	// Claude 5.5 model carries the hyphenated spelling; Offer.RawModelID is the
+	// ID to send to that offer's gateway.
 	RawModelID string `json:"raw_model_id"`
 	Backend    string `json:"backend"`
+	// LegacyAlias is the previous unqualified spelling of an aggregated model.
+	LegacyAlias string `json:"legacy_alias,omitempty"`
 	// Providers counts providers that list the model, paused ones included.
 	Providers int `json:"providers"`
 	// Available counts those that can run it now (enabled, status ok or stale).

@@ -10,6 +10,7 @@ struct ModelCatalogEntry: Equatable, Identifiable, Decodable {
     let name: String
     let rawModelID: String
     let backend: String
+    let legacyAlias: String?
     /// Accounts that publish this model.
     let providers: Int
     /// Accounts that can run it now.
@@ -17,17 +18,19 @@ struct ModelCatalogEntry: Equatable, Identifiable, Decodable {
 
     var isAvailable: Bool { available > 0 }
 
-    init(id: String, name: String, rawModelID: String, backend: String, providers: Int, available: Int) {
+    init(id: String, name: String, rawModelID: String, backend: String, providers: Int, available: Int, legacyAlias: String? = nil) {
         self.id = id
         self.name = name
         self.rawModelID = rawModelID
         self.backend = backend
+        self.legacyAlias = legacyAlias
         self.providers = max(0, providers)
         self.available = max(0, available)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, backend, providers, available
+        case legacyAlias = "legacy_alias"
         case rawModelID = "raw_model_id"
     }
 
@@ -44,7 +47,8 @@ struct ModelCatalogEntry: Equatable, Identifiable, Decodable {
                   rawModelID: raw,
                   backend: try c.decodeIfPresent(String.self, forKey: .backend) ?? idBackend,
                   providers: try c.decodeIfPresent(Int.self, forKey: .providers) ?? 0,
-                  available: try c.decodeIfPresent(Int.self, forKey: .available) ?? 0)
+                  available: try c.decodeIfPresent(Int.self, forKey: .available) ?? 0,
+                  legacyAlias: try c.decodeIfPresent(String.self, forKey: .legacyAlias))
     }
 
     /// Menu text. `showsBackend` is set when another entry has the same name.
@@ -141,21 +145,34 @@ struct ModelCatalogChoice: Identifiable, Equatable {
                      allowsEmpty: Bool, catalogLoaded: Bool) -> [ModelCatalogChoice] {
         var names: [String: Int] = [:]
         for entry in entries { names[entry.name, default: 0] += 1 }
+        let selectedID = selectedEntryID(in: entries, selection: selection)
         var rows: [ModelCatalogChoice] = []
         if selection.isEmpty {
             rows.append(ModelCatalogChoice(value: "", title: placeholder, kind: allowsEmpty ? .inherit : .prompt))
-        } else if !entries.contains(where: { $0.id == selection }) {
+        } else if selectedID == nil {
             let suffix = catalogLoaded ? "当前配置（目录中没有）" : "当前配置"
             rows.append(ModelCatalogChoice(value: selection, title: "\(selection) · \(suffix)", kind: .current))
         }
         for entry in entries {
-            rows.append(ModelCatalogChoice(value: entry.id, title: entry.title(showsBackend: names[entry.name, default: 0] > 1),
+            let value = entry.id == selectedID ? selection : entry.id
+            rows.append(ModelCatalogChoice(value: value, title: entry.title(showsBackend: names[entry.name, default: 0] > 1),
                                            kind: entry.isAvailable ? .available : .unavailable))
         }
         if allowsEmpty, !selection.isEmpty {
             rows.insert(ModelCatalogChoice(value: "", title: placeholder, kind: .inherit), at: 0)
         }
         return rows
+    }
+
+    private static func selectedEntryID(in entries: [ModelCatalogEntry], selection: String) -> String? {
+        if entries.contains(where: { $0.id == selection }) { return selection }
+        guard let aliasMatch = entries.first(where: { entry in
+            guard let alias = entry.legacyAlias else { return false }
+            return selection == alias || selection == "\(entry.backend):\(alias)"
+        }) else { return nil }
+        let rawMatches = entries.filter { $0.rawModelID == selection }
+        if rawMatches.isEmpty { return aliasMatch.id }
+        return rawMatches.count == 1 ? rawMatches[0].id : nil
     }
 
     /// A write is allowed when it keeps the current value or picks a selectable row.
