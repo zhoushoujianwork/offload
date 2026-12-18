@@ -46,7 +46,7 @@ func policyForMode(mode string) string {
 	return offloadPolicyBegin + `
 ## Delegate with offload
 
-- Delegation mode: basic. Actually invoking offload is the default before substantial bounded supporting work: delegate cross-file localization, bounded evidence gathering, comparisons, bulk summaries, and bounded mechanical edits before reading the same material locally. One quick orientation lookup is fine; when it expands, delegate only the substantial remaining part. Scope may be narrowed after that orientation, and an open-ended overall objective is not a reason to keep all bounded research local. Keep feature and bug-fix implementation with the main agent unless the user explicitly requests delegation; do not proactively hand off whole implementations.
+- Delegation mode: basic. Use the critical-path and scope requirements below for research, code localization, summaries, and bounded mechanical edits. Keep whole-feature implementation with the main agent unless the user requests delegation.
 ` + subagentPolicy + `
 - The main agent owns requirements, architecture/design, important tradeoffs, task decomposition, and final review/acceptance. Workers report findings and design questions instead of changing the design or scope themselves.
 - Give research a concrete question and stopping condition. Resolve critical API assumptions with a scoped read-only probe before an authorized implementation handoff; prefer one coherent slice with known entry points and acceptance checks. Workers should return a BLOCKED report after an inconclusive focused feasibility check. Tool-call activity alone is not progress; refine the task using its findings and existing session instead of killing and duplicating still-active work merely because it has not edited yet.

@@ -1,6 +1,6 @@
 ---
 name: offload
-description: Use the offload CLI for substantial bounded work or meaningful independent parallel slices under the active basic or proactive mode. The main agent handles quick checks it can verify with an isolated test and owns design and final acceptance. Proactive mode also delegates bounded implementation after the design is decided. Workers inherit the saved model route, OFFLOAD_PROFILE, or the configured default unless an explicit request, concrete incompatibility, or authorized fallback warrants an override.
+description: Delegate bounded work when Offload is expected to shorten the critical path to verified acceptance. Define allowed paths and a stopping condition first. The main agent handles quick isolated checks and owns design and final review. Use the active basic or proactive mode and the saved model or profile route.
 ---
 
 # offload
@@ -23,9 +23,9 @@ For Claude profiles, the CLI starts an external `claude -p --bare` worker on the
 
 Keep quick checks with clear scope and pass criteria in the main agent when it can run an existing isolated test directly. Run the check and evaluate the evidence yourself. If it uncovers a broader problem, keep the result and delegate a bounded slice of the remaining work.
 
-Delegate substantial work or meaningful independent parallel slices according to the active mode. Use Offload for work chosen for delegation that can start from a self-contained brief. The worker starts with a clean context, uses the active default route, and returns its report.
+Delegate only when Offload is expected to shorten the critical path to verified acceptance. Compare the direct path with startup, queueing, the longest chain of dependent slices, handback, and review. Parallel slices overlap, so estimate the longest required chain. If the benefit or scope is unclear, do a focused orientation locally. The active mode determines which qualifying work can be handed off.
 
-- **Parallel work:** start several offload runs in the background, one per independent slice, instead of several native subagents.
+- **Parallel work:** start one background run per independent slice when the dispatch meets the critical-path and scope requirements.
 - **Independent review:** start a fresh session on the active default profile. Use a different profile or model only when the user explicitly requests it or independence requires a concretely different provider/model, and state that reason.
 - **Keep a native subagent only** when the task needs your forked conversation, needs host-only tools the worker lacks (browser, MCP or app tools), or is the Codex result waiter (see Follow a running worker).
 
@@ -103,37 +103,37 @@ when higher-priority instructions disable it.
 
 ## Choose the worker early
 
-Apply the quick-check exception in both modes. Actually invoke Offload before substantial bounded supporting work such as cross-file localization, evidence gathering, comparisons, or bulk summaries. Use a short orientation lookup to scope the work, then give the worker an independent deliverable.
+Apply the same delegation gate in both modes. For substantial work that meets it, start the worker before reading the same material yourself. Use a short orientation to establish the boundary, then hand off a self-contained deliverable.
 
 Keep tiny known-file checks local. If a user restriction, security boundary, or unavailable worker keeps otherwise eligible work local, state the reason briefly. Report token savings only when measured.
 
 In **basic** mode, mainly delegate research, code localization, log/output summarization, and bounded mechanical edits (renames, formatting, boilerplate). Do not proactively hand off an entire feature's implementation; delegate whole-feature implementation only when the user explicitly asks for it. Authorized mechanical edits may use `-w`.
 
-In **proactive** mode, delegation also covers substantial work in implementation, regression testing, validation, and documentation. The main agent designs the requirements and the implementation details (interfaces, behavior, allowed files, acceptance checks), then actually invokes `offload -w` for bounded implementation with its related tests and docs.
+In **proactive** mode, qualifying work also includes implementation, regression testing, validation, and documentation. The main agent designs the requirements and implementation details, then uses `offload -w` for qualifying bounded implementation and its related tests and docs.
 
 Both modes apply to main agents and native subagents. Call the offload CLI directly in place of a native subagent (see Use offload instead of a native subagent). When a native subagent is still used for one of the cases listed there, explicitly instruct it to call offload where it fits and verify the report. Do not duplicate work an active worker is already doing. If already running as an external offload worker, complete the assigned task directly without recursive delegation.
 
-In both modes, the main agent owns requirements, architecture/design, important tradeoffs, task decomposition, and final review/acceptance. It must supply a clear design/implementation plan and acceptance criteria before delegating a feature/bugfix. In proactive mode, complexity alone is not a reason to keep implementation in the main agent. If a worker determines mid-task that the design, scope, or architecture needs to change, it should report findings/options back rather than redesigning on its own.
+In both modes, the main agent owns requirements, architecture/design, important tradeoffs, task decomposition, and final review/acceptance. It must supply a clear design/implementation plan and acceptance criteria before delegating a feature/bugfix. In proactive mode, apply the same critical-path and scope requirements to implementation. If a worker determines mid-task that the design, scope, or architecture needs to change, it should report findings/options back rather than redesigning on its own.
 
 Keep short conversations, trivial lookups, architecture decisions, sensitive changes, and final review with the supervisor. Use `-w` only for edits already authorized by the user's task, and use it explicitly for authorized implementation rather than silently falling back to read-only.
 
 ## Pick tasks that fit
 
-Offload works best on tasks with a clear boundary: name the files or directories involved, state whether it is read-only or `-w`, and fix the output shape (for example `file:line | purpose`, max 10 rows, or a completion report). Workers do worst on genuinely open-ended jobs where the goal itself is undefined, such as a review that must discover what to read through `git show` or `git log` with no stated scope; those can keep reading and run past the timeout. The supervisor defines the investigation question and keeps architecture/design decisions; after quick orientation, delegate a bounded evidence-gathering slice instead of continuing all exploration locally. In proactive mode, once the main agent has done that design work, bounded `-w` implementation (including its tests and docs) is a good fit for delegation. In basic mode, keep whole-feature implementation with the main agent; offload still fits bounded mechanical edits and explicitly authorized `-w` work.
+Offload works best on tasks with a clear boundary: name the files or directories involved, state whether it is read-only or `-w`, and fix the output shape (for example `file:line | purpose`, max 10 rows, or a completion report). Workers do worst on genuinely open-ended jobs where the goal itself is undefined, such as a review that must discover what to read through `git show` or `git log` with no stated scope; those can keep reading and run past the timeout. The supervisor uses a short orientation to define the question, then delegates bounded evidence gathering when the handoff is expected to speed acceptance. In proactive mode, once the main agent has done that design work, bounded `-w` implementation (including its tests and docs) is a good fit for delegation. In basic mode, keep whole-feature implementation with the main agent; offload still fits bounded mechanical edits and explicitly authorized `-w` work.
 
 ## Assign a bounded task
 
-Give each worker an absolute `-d` directory, the objective, the design/plan to follow, the allowed files or directories, scope constraints, relevant checks, and a concise completion report format. Ask it to inspect source files rather than answer from memory. Leave `-t` at its default unless the task clearly needs longer; a short `-t` kills a slow worker and loses its report. Offload has no USD cap option; do not impose one. Default to read-only for inspection.
+Give each worker an absolute `-d` directory and a self-contained brief. Define the deliverable, allowed paths, acceptance checks, and stopping condition before dispatch. Return once there is enough evidence to satisfy the acceptance checks. Return BLOCKED before reading outside the authorized paths. Dependency caches, other checkouts, and external paths require explicit inclusion. Name the missing evidence and report the work already completed. For example, stop after identifying the agreed entry points and their tests, or return BLOCKED if that requires an additional source. Ask it to inspect source files rather than answer from memory. Leave `-t` at its default unless the task clearly needs longer; a short `-t` kills a slow worker and loses its report. Offload has no USD cap option; do not impose one. Default to read-only for inspection.
 
 Separate unknown API feasibility from implementation. If a design depends on an unverified API, first assign a read-only probe of the relevant installed declarations or a minimal reproduction, with one concrete question and a stopping condition. Use the evidence to settle the design, then hand off one coherent implementation slice with known entry points and acceptance checks; split independent deliverables instead of bundling all integration work into the first task.
 
 Workers receive the same stopping rule on both backends: make a focused feasibility check, then return a **BLOCKED** report if a critical assumption remains unresolved. The report states the failed assumption, evidence/file:line references, edits already made, checks run, and the supervisor decision needed. Workers must not substitute filesystem-wide searches, repeated inconclusive reads, or retry loops on a failing step for progress. Reporting a blocker is completion of the investigation, not permission to redesign the feature.
 
 ```bash
-offload -json -d /absolute/path/app "Find HTTP retry entry points and related tests. Read-only: do not modify files or run commands. Return file:line | purpose, max 10 rows; mark uncertainty."
+offload --caller codex -json -d /absolute/path/app "Find retry entry points and related tests in internal/http. Read source and tests in that directory only. Stop when the entry points and tests are identified, or return BLOCKED if more scope is needed. Return file:line | purpose, max 10 rows."
 ```
 
-In proactive mode, hand off bounded feature/bugfix implementation after the main agent has decided the design:
+In proactive mode, hand off implementation that meets the delegation gate after the main agent has decided the design:
 
 ```bash
 offload -w -json -d /absolute/path/app "Design decided: expose the existing 3-attempt retry limit as maxAttempts (default 3); preserve backoff and error behavior. Only edit internal/http/client.go and internal/http/client_test.go. Update the API comment, test default and explicit limits, and run go test ./internal/http. No commit, push, or unrelated changes. Report changes, check results, and any design questions."
@@ -157,23 +157,26 @@ Worker errors retain their type and message, such as `error_max_turns`. An empty
 
 ## Follow a running worker
 
-Dispatching is non-blocking for you only when you make it so. The `offload` command itself runs in the foreground: it starts the worker CLI (`codex exec`, `codex app-server` or `claude -p`) as a child process and returns only when that run ends. Start it with the host's background execution (or a native subagent) and keep working while it runs: treat each worker as a parallel task, not a call you sit and wait on. Use the time for independent work, such as other files or slices, design decisions, reviewing an earlier worker's diff, or preparing the checks you will run on its result. Do not edit files the worker may change, do not start work that depends on its report, and do not repeat its investigation. Collect its actual exit status and report before you rely on or accept the result. Only when nothing independent is left, wait with one long `offload watch -t`.
+Start Offload in the host's background execution facility and continue
+independent work while the worker runs. Keep its handle and collect the actual
+exit status and report before acceptance.
 
-How to collect the result without polling from your own context depends on the host:
+Prefer host completion notifications over polling.
 
-- **Claude Code:** run `offload` with Bash `run_in_background`. The host notifies you when it exits, so no subagent is needed for waiting.
-- **Codex with `spawn_agent`:** hand the wait to a waiter subagent instead of polling `write_stdin` or `wait` yourself; each of your polls is a full turn on your model and context. Start the offload run inside the waiter: process handles belong to the agent that started them, so a waiter cannot reach a run you launched yourself (check such a run yourself with waits of 30 seconds or more). Call `spawn_agent` with `fork_turns: "none"`, the cheapest available model and low reasoning effort. Its message contains the exact offload command (absolute `-d`) and these rules, which it must follow literally:
-  1. Run the command once with `exec_command` and print the whole result object (for example `JSON.stringify(r)`), not only its output, so the returned `session_id` stays visible.
-  2. Wait only with `write_stdin` on that exact `session_id`, `yield_time_ms` 30000, until the result has an `exit_code`.
-  3. Never guess or reuse another process id, never start the command a second time, and run no other commands. If the handle is lost or reported unknown, recover read-only: run `offload status` to find the run by its directory and task text, repeat `sleep 30; offload status` until it is done, then print `offload show <session>`.
-  4. Reply with the complete stdout verbatim plus the exit code, or with the recovery output and a note that the handle was lost.
+- **Claude Code:** run Offload with Bash `run_in_background` and use its exit notification.
+- **Codex:** if the host needs a native result waiter, let the waiter start the
+  command so it owns the handle. Use a fresh context and low effort. The waiter
+  returns a concise result and key evidence on completion, or reports a
+  blocker or lost handle. It stays quiet during normal progress. The parent
+  continues independent work and waits only when that work is exhausted.
+- **Without a completion event:** use a few long bounded waits on the original
+  process handle, within the host's responsiveness limits. Use the same handle
+  until exit. If it is lost, check `offload status` and `offload show` before any retry.
 
-  Its final answer is delivered to you automatically as an agent message at your next tool-call boundary, so keep working without calling `wait_agent`; call `wait_agent` with a long timeout only when nothing independent is left. Use one waiter per offload run (`followup_task` may reuse an idle waiter for the next run). The waiter is a native helper, not an offload worker: it must not delegate or act on the report. Its answer is the worker's report and stays unverified.
-- **Without either:** start `offload` as a background process and check it with long waits (30 seconds or more per check), never every few seconds.
-
-Do not wait blind. While a worker runs, `offload status` prints one line per worker (tool calls, permission denials, idle time, last tool call). `offload watch` prints one line per event until every worker has finished: `started` (a worker waiting for a free slot shows as `queued` with its wait reason, then `admitted after waiting`), `progress` (at most once a minute), `STALLED` (no event for 60s), `resumed`, `stopped, asking the worker for a report`, `LOST` (the offload process died; the line says whether its worker processes are still running), `UNRESOLVED` (worker processes survived cleanup and still hold their slot), `finished`. Start the worker in the background and run `offload watch` with the host's background or monitor facility, so you are told when something needs a decision instead of polling. On `STALLED`, check `offload status`; the worker stops itself after 10 minutes of silence.
-
-Prefer one long wait over many short polls. `offload watch -t 10m` prints events as they happen and returns when every worker finishes (exit 0), or after the bound with workers still active (exit 124, not a worker failure). Stalls, `LOST`, timeouts, and failures are still printed; on exit 124, look at `offload status` once and wait again. If the host has a completion notification for background commands, use it instead of waiting in the foreground. Without either, make a few long bounded waits (several minutes each, within the host's responsiveness limit) rather than a status check every few seconds. Waiting is headless: never open, focus, or control the user's desktop to check on a worker. A worker that finished between two bounded waits is reported by the next `offload watch` as `recently finished`, with its status and exit code.
+Use a background `offload watch -t 10m` monitor when intermediate events need
+attention. Treat its exit 124 as a monitoring bound and query the run when an
+event (such as STALLED, LOST, or a blocker) requires a decision. Keep waits
+headless and omit periodic heartbeats and repeated status checks.
 
 Tool-call activity alone does not prove useful progress, and no edits yet does not prove a worker is stuck. Do not kill a still-active worker merely for elapsed time or call count and then duplicate its work locally. Read its blocker/findings, settle the decision, and resume the existing session with a narrower task. If cancellation is necessary, preserve its progress and resume hint: deliberate cancellation skips automatic salvage, so recover its findings in a report-only resume before restarting the investigation.
 
@@ -223,7 +226,7 @@ An added directory only makes it reachable; the worker does not read its code au
 
 ## Keep the parent's share small
 
-The parent decides requirements, design, tradeoffs, and acceptance. Delegate a coherent execution slice, then inspect the targeted evidence or diff and run scoped checks; do not redo the worker's investigation. Ask for a compact report: outcome, changed files or key `file:line` references, checks and results, unresolved issues. Skip action-by-action narration; the full history stays in `offload show <session>`. Keep eligible work local only for the concrete exceptions above and briefly say which one applies.
+The parent decides requirements, design, tradeoffs, and acceptance. Verify the decisive evidence and run scoped acceptance checks. Use the worker's references and inspect actual diffs after edits. A missing claim, contradiction, or failed check warrants focused follow-up. Reassign the slice explicitly before taking it over. Ask for the outcome, key evidence, checks and unresolved issues; the full history remains available through `offload show <session>`.
 
 ## Know the limits
 

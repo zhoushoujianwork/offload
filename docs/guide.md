@@ -237,9 +237,9 @@ Delegation mode controls how proactively the installed policy tells a supervisin
 | Mode | Behavior |
 |---|---|
 | `basic` | Mainly delegates research, code localization, summaries, and bounded mechanical edits. Whole-feature implementation stays with the main agent unless the user explicitly requests delegation. |
-| `proactive` (default) | Also delegates bounded feature/bugfix implementation, its tests, and docs: the main agent decides requirements, interfaces, behavior, allowed files, and acceptance checks, then actually invokes `offload -w`. |
+| `proactive` (default) | Also allows bounded feature or bugfix implementation with its tests and docs. The main agent decides the design and hands off qualifying edits with `offload -w`. |
 
-In both modes, actually invoking offload is the default before substantial bounded supporting work, to reduce the supervising model's token use: cross-file localization, bounded evidence gathering, comparisons, and bulk summaries go to a worker before the same material is read locally. One quick orientation lookup is fine; when it expands, delegate. Scope may be narrowed after that orientation, and an open-ended overall objective is not a reason to keep all bounded research local. Otherwise eligible execution work stays local only for a concrete tiny known-file check, a user restriction, a security boundary, or an unavailable worker, with a brief stated reason. Trivial tasks need no call, and savings are not claimed without measurement.
+In both modes, delegate when Offload is expected to shorten the critical path to verified acceptance. Compare direct completion with startup, queueing, the longest required chain of slices, handback, and review. Use a focused local check when the expected benefit or scope is unclear. Report token savings from measured runs.
 
 Both modes keep architecture/design decisions, important tradeoffs, and final independent review with the supervising agent, and keep the existing scope, monitoring, resume, and no-recursive-worker rules.
 
@@ -300,10 +300,10 @@ Codex's current skill locations are documented in [Build skills](https://learn.c
 | Situation | Who does the work |
 | --- | --- |
 | A quick check with a clear scope and pass criteria, such as running an existing isolated test for a known behavior | The main agent runs the test and evaluates the result directly. |
-| A substantial investigation or an independent slice that can make meaningful progress in parallel | Give Offload a self-contained brief for that slice. |
-| A quick check uncovers a broader problem | Keep the verified result and delegate a bounded slice of the remaining work under the active mode. |
+| Offload is expected to shorten the critical path | Give Offload the deliverable, allowed paths, acceptance checks, and stopping condition. |
+| A quick check uncovers a broader problem | Keep the verified result and reassess the remaining critical path before dispatching a slice. |
 
-In **basic** mode, primarily delegate research, localization, summaries, and bounded mechanical edits. **Proactive** mode also delegates bounded implementation once the design is decided. In both modes, the main agent owns requirements, architecture, tradeoffs, decomposition, and final acceptance. A worker reports findings and options if the design needs to change. Assign independent slices in the background and avoid repeating an active worker's work.
+In both modes, the main agent owns requirements, architecture, tradeoffs, decomposition, and final acceptance. A worker returns as soon as the required evidence is available. If completion requires a path outside its scope, it returns BLOCKED with the missing evidence and work already done. Explicitly list any needed dependency cache or external checkout.
 
 New runs inherit `OFFLOAD_PROFILE` or the configured default unless an explicit user request, concrete incompatibility, or verified default failure with authorized fallback requires an override. `use_for` is descriptive. Independent review starts a fresh session on the default unless a different profile or model is explicitly requested or necessary for independence. Reserve native subagents for work that needs the forked conversation, host-only tools, or the Codex result waiter. A native waiter launches the external worker:
 
@@ -316,7 +316,7 @@ This uses an external worker process; it does not change Codex's native subagent
 
 > Use offload for the bulk reading in /absolute/path/app, read-only. Find retry entry points and tests; return at most 10 file:line rows. Verify two key references and report the model, session, estimated worker cost, and elapsed time.
 
-In **proactive** mode, once the design is decided, hand off bounded implementation the same way, explicitly with `-w`:
+In **proactive** mode, once the design is decided, hand off qualifying bounded implementation the same way, explicitly with `-w`:
 
 ```bash
 offload -w -json -d /absolute/path/app "Design decided: expose the existing 3-attempt retry limit as maxAttempts (default 3); preserve backoff and error behavior. Only edit internal/http/client.go and internal/http/client_test.go. Update the API comment, test default and explicit limits, and run go test ./internal/http. No commit, push, or unrelated changes. Report changes, check results, and any design questions."
@@ -331,6 +331,8 @@ Keep short conversations, trivial lookups, architecture choices, sensitive chang
 ## Lowering parent overhead
 
 Calling offload does not by itself keep the supervising model's usage low. Repeated launches, short status polls, and re-doing the worker's investigation all cost parent turns. The installed policies, the bundled skill, and this section describe the same workflow.
+
+**Use the host's completion notification.** Fall back to a few long bounded waits on the same handle. Surface completion, a blocker, or a lost handle. Review decisive evidence and the actual diff, then run the acceptance checks. Investigate missing or contradictory evidence directly instead of repeating an entire slice.
 
 **Compare time and usage through the same acceptance point.** Use fresh sessions with the same task, supervising model and effort, inputs, tools, and pass criteria. Include queueing, waiting, retries, and fallback in wall time. Report recorded input and output for the supervisor and all waiters, with cached and uncached input shown separately. List worker usage and estimated cost separately. Record run order and shared setup, and disclose likely cache effects when interpreting a single comparison.
 

@@ -291,8 +291,8 @@ Installs the skill and delegation instructions for Codex and Claude Code.
 Start a new agent session to load them. Explicit user instructions, including
 turning delegation off, take precedence.
 The main agent handles quick, well-scoped checks it can verify with isolated
-tests. Substantial work and independent parallel slices follow the active
-delegation mode.
+tests. Delegate work with defined scope and stopping conditions when it is
+expected to shorten the critical path to verified acceptance.
 [Integration options →](docs/guide.md#set-up-codex-and-claude-code)
 
 ### Offload running in Codex

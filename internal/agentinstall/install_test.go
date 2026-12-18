@@ -416,9 +416,8 @@ func TestDefaultProfileFirstGuidanceAcrossModesAndEmbeddedSkill(t *testing.T) {
 	}
 }
 
-// The bundled skill and both generated policies keep quick, clearly scoped checks with the main agent
-// and leave delegation to substantial or independently parallel work.
-func TestQuickCheckLocalRuleAcrossModesAndEmbeddedSkill(t *testing.T) {
+// Keep the handoff, wait, and review rules aligned across the bundled skill and both generated policies.
+func TestDelegationGateAcrossModesAndEmbeddedSkill(t *testing.T) {
 	docs := map[string]string{
 		"skill":            string(skills.Offload),
 		"policy-basic":     policyForMode(config.ModeBasic),
@@ -428,14 +427,21 @@ func TestQuickCheckLocalRuleAcrossModesAndEmbeddedSkill(t *testing.T) {
 		flat := strings.Join(strings.Fields(strings.ReplaceAll(doc, "`", "")), " ")
 		for _, want := range []string{
 			"Keep quick checks with clear scope and pass criteria in the main agent when it can run an existing isolated test directly.",
-			"Delegate substantial work or meaningful independent parallel slices according to the active mode.",
+			"Delegate only when Offload is expected to shorten the critical path to verified acceptance.",
+			"Define the deliverable, allowed paths, acceptance checks, and stopping condition before dispatch.",
+			"Return once there is enough evidence to satisfy the acceptance checks.",
+			"Return BLOCKED before reading outside the authorized paths.",
+			"Prefer host completion notifications over polling.",
+			"Verify the decisive evidence and run scoped acceptance checks.",
 		} {
 			if !strings.Contains(flat, want) {
 				t.Errorf("%s missing quick-check rule %q", name, want)
 			}
 		}
-		if strings.Contains(flat, "only for a concrete tiny known-file check") {
-			t.Errorf("%s still limits local work to a tiny known-file check", name)
+		for _, obsolete := range []string{"only for a concrete tiny known-file check", "waits on it with 30-second waits", "yield_time_ms 30000"} {
+			if strings.Contains(flat, obsolete) {
+				t.Errorf("%s contains obsolete guidance %q", name, obsolete)
+			}
 		}
 	}
 }
