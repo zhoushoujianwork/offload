@@ -45,7 +45,8 @@ type ConversationSummary struct {
 	CostUSD   *float64    `json:"cost_usd"`
 	CostRuns  int         `json:"cost_runs"`
 
-	ResumeAvailable bool `json:"resume_available"`
+	ResumeAvailable bool   `json:"resume_available"`
+	ModelProviderID string `json:"model_provider_id,omitempty"`
 }
 
 // ConversationRun is one stored run with its full task and report. Usage and CostUSD are the run's
@@ -239,6 +240,7 @@ func summarize(id string, runs []convRun, activeSessions map[string]bool) Conver
 		Profile:         latest(runs, func(r Record) string { return r.Profile }),
 		Backend:         latest(runs, func(r Record) string { return r.Backend }),
 		Model:           latest(runs, func(r Record) string { return r.Model }),
+		ModelProviderID: latest(runs, func(r Record) string { return r.ModelProviderID }),
 		StartedAt:       first.TS, UpdatedAt: last.TS, RunCount: len(runs), Status: last.Status,
 		Active: session != "" && activeSessions[session],
 		Usage:  t.Usage, UsageRuns: t.UsageRuns, CostUSD: t.CostUSD, CostRuns: t.CostRuns}

@@ -133,8 +133,8 @@ func newTaskFlagSet(name string, stderr io.Writer, verb string) (*flag.FlagSet, 
 	fs.StringVar(&f.every, "every", "", "recurring: fixed interval such as 90m or 6h (minimum 1m), counted from now")
 	fs.StringVar(&f.at, "at", "", "one time: RFC3339 with offset, or YYYY-MM-DDTHH:MM[:SS] in --tz")
 	fs.StringVar(&f.tz, "tz", "", "IANA timezone for cron fields and zone-less --at times (default: the machine's zone)")
-	fs.StringVar(&f.profile, "p", "", "profile name or alias (default: the profile default when each run starts)")
-	fs.StringVar(&f.model, "m", "", "override the profile's model")
+	fs.StringVar(&f.profile, "p", "", "pin every run to this profile name or alias (default: no pin; with update, -p \"\" removes the pin)")
+	fs.StringVar(&f.model, "m", "", "model for each run: a qualified catalog ID or a raw ID that is unique across accounts. Without -p the run is routed by model; with -p it overrides that profile's model")
 	fs.BoolVar(&f.write, "w", false, "the task may modify files (see offload -h)")
 	fs.StringVar(&f.dir, "d", "", "working directory (default: current directory)")
 	fs.Var(&f.addDirs, "add-dir", "additional directory for the worker (repeatable)")
@@ -153,10 +153,23 @@ func newTaskFlagSet(name string, stderr io.Writer, verb string) (*flag.FlagSet, 
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "usage: offload schedule %s [flags] %s\n\nflags:\n", name, verb)
 		fs.PrintDefaults()
-		fmt.Fprint(stderr, scheduleSyntax)
+		fmt.Fprint(stderr, scheduleModelHelp, scheduleSyntax)
 	}
 	return fs, f
 }
+
+const scheduleModelHelp = `
+model and account selection:
+  -m MODEL       each run is routed by model, so the account is chosen when the run starts. Use a qualified
+                 catalog ID, or a raw ID that is unique across accounts. Only its syntax is checked when the
+                 task is saved, so no catalog or network access is needed; the run itself rejects an unknown
+                 or ambiguous ID.
+  -p PROFILE     pins every run to that profile (the original behavior). With -m, MODEL then only overrides
+                 that profile's model.
+  neither        each run uses the global default when it starts. Scheduled runs carry no --caller, so no
+                 per-caller default or model applies.
+  update         -m changes only the model and keeps a stored -p pin. Use -p "" to remove the pin.
+`
 
 const scheduleSyntax = `
 schedule syntax (exactly one of --cron, --every, --at):
@@ -267,6 +280,18 @@ func validateRun(t *schedule.Task) error {
 	return nil
 }
 
+// validateModelFlag checks a model ID's syntax offline. It never consults the account catalog, so
+// the schedule editor works without network access; the run resolves the ID when it starts.
+func validateModelFlag(model string) error {
+	if model == "" {
+		return nil
+	}
+	if err := schedule.ValidateModelID(model); err != nil {
+		return fmt.Errorf("invalid -m: %w", err)
+	}
+	return nil
+}
+
 func absDir(p string) (string, error) {
 	if p == "" {
 		return os.Getwd()
@@ -298,7 +323,8 @@ func scheduleAdd(st *schedule.Store, args []string, stdin io.Reader, stdout, std
 		return fail(stderr, err)
 	}
 	t := &schedule.Task{ID: schedule.NewID(), Name: f.name, Prompt: prompt, Dir: dir, Profile: f.profile, Model: f.model, Write: f.write,
-		Policy: firstNonEmpty(f.policy, "default"), Timeout: f.timeout, Idle: f.idle, Sandbox: f.sandbox, NoSalvage: f.noSalvage,
+		RouteModel: f.model != "" && f.profile == "",
+		Policy:     firstNonEmpty(f.policy, "default"), Timeout: f.timeout, Idle: f.idle, Sandbox: f.sandbox, NoSalvage: f.noSalvage,
 		ToolsDisabled: f.toolsDisabled, AllowedTools: f.allowed, DisallowedTools: f.disallowed, OnUnsupportedTools: f.onUnsupportedTools, Keep: f.keep,
 		Schedule: spec, Misfire: firstNonEmpty(f.misfire, schedule.MisfireSkip), CreatedAt: now, UpdatedAt: now}
 	if dirs, err := normalizeAddDirs(f.addDirs, false); err != nil {
@@ -307,6 +333,9 @@ func scheduleAdd(st *schedule.Store, args []string, stdin io.Reader, stdout, std
 		t.AddDirs = uniqueDirs(dirs, dir)
 	}
 	if err := validateRun(t); err != nil {
+		return fail(stderr, err)
+	}
+	if err := validateModelFlag(t.Model); err != nil {
 		return fail(stderr, err)
 	}
 	if err := validateName(t.Name); err != nil {
@@ -392,6 +421,9 @@ func scheduleUpdate(st *schedule.Store, args []string, stdout, stderr io.Writer)
 	if set["m"] {
 		t.Model = f.model
 	}
+	if set["m"] || set["p"] {
+		t.RouteModel = t.Model != "" && t.Profile == ""
+	}
 	if set["w"] {
 		t.Write = f.write
 	}
@@ -464,6 +496,13 @@ func scheduleUpdate(st *schedule.Store, args []string, stdout, stderr io.Writer)
 	}
 	if err := validateRun(t); err != nil {
 		return fail(stderr, err)
+	}
+	// Only a model given now is checked. A model stored by an older version stays untouched, so an
+	// unrelated update cannot start failing on it.
+	if set["m"] {
+		if err := validateModelFlag(t.Model); err != nil {
+			return fail(stderr, err)
+		}
 	}
 	if err := validateName(t.Name); err != nil {
 		return fail(stderr, err)
@@ -538,6 +577,18 @@ func nextText(t *schedule.Task) string {
 	return fmt.Sprintf("%s (%s UTC)", t.NextRun.In(loc).Format("2006-01-02 15:04:05 MST"), t.NextRun.UTC().Format("2006-01-02 15:04:05"))
 }
 
+// profileText says how a run picks its account. Only a stored profile is a pin; a model-only task
+// is routed by model and an empty one inherits the global default, both when the run starts.
+func profileText(t *schedule.Task) string {
+	switch {
+	case t.Profile != "":
+		return t.Profile
+	case t.RouteModel && t.Model != "":
+		return "(none; routed by model " + t.Model + " when the run starts)"
+	}
+	return "(default when the run starts)"
+}
+
 func writeTaskDetail(w io.Writer, t *schedule.Task) {
 	fmt.Fprintf(w, "id:        %s\n", t.ID)
 	if t.Name != "" {
@@ -548,7 +599,7 @@ func writeTaskDetail(w io.Writer, t *schedule.Task) {
 	fmt.Fprintf(w, "next run:  %s\n", nextText(t))
 	fmt.Fprintf(w, "misfire:   %s\n", t.Misfire)
 	fmt.Fprintf(w, "dir:       %s\n", t.Dir)
-	fmt.Fprintf(w, "profile:   %s\n", firstNonEmpty(t.Profile, "(default when the run starts)"))
+	fmt.Fprintf(w, "profile:   %s\n", profileText(t))
 	opts := []string{"policy=" + t.Policy}
 	if t.Write {
 		opts = append(opts, "write")

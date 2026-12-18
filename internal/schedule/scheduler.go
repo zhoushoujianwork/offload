@@ -196,6 +196,9 @@ func countOccurrences(sp Spec, first, now time.Time) int {
 
 // BuildArgs maps a stored task to offload CLI flags. The prompt travels on stdin, so it is
 // neither visible in the process list nor bounded by the argument length limit.
+//
+// New model-only schedules use --model. Older schedules preserve their pinned
+// profile or profile-model override; unconfigured schedules use the global default.
 func BuildArgs(t *Task, runID string) []string {
 	args := []string{"-json", "-d", t.Dir, "--execution-policy", t.Policy, "--caller-run-id", "sched:" + t.ID + ":" + runID}
 	add := func(flag, v string) {
@@ -204,7 +207,14 @@ func BuildArgs(t *Task, runID string) []string {
 		}
 	}
 	add("-p", t.Profile)
-	add("-m", t.Model)
+	if t.RouteModel && t.Profile == "" {
+		add("--model", t.Model)
+	} else {
+		add("-m", t.Model)
+	}
+	if t.Model != "" && t.Profile == "" && !t.RouteModel {
+		args = append(args, "--legacy-model-override")
+	}
 	add("-t", t.Timeout)
 	add("-idle", t.Idle)
 	add("--codex-sandbox", t.Sandbox)

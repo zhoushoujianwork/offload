@@ -130,3 +130,43 @@ func TestDeadResumeReservationDoesNotBlockExplicitContinuation(t *testing.T) {
 		t.Fatal("explicit continuation did not replace a dead reservation")
 	}
 }
+
+func TestUpdateRoutePersistsAtomicallyAndKeepsStop(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	id := strings.Repeat("e", 32)
+	r, err := Register(Info{RunID: id, Caller: "agh", Profile: "first", Backend: "claude", Model: "raw-a", ProfileFingerprint: "fp1", Directory: "/work"}, cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UpdateRoute(Route{Profile: "second", Backend: "codex", Model: "raw-b", ProfileFingerprint: "fp2", ModelRouteID: "codex:raw-b", ModelProviderID: "codex:acct"}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Read(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Profile != "second" || m.Backend != "codex" || m.Model != "raw-b" || m.ProfileFingerprint != "fp2" || m.ModelRouteID != "codex:raw-b" || m.ModelProviderID != "codex:acct" {
+		t.Fatalf("route not persisted: %+v", m.Info)
+	}
+	if m.Caller != "agh" || m.Directory != "/work" || m.Phase != "running" || !m.Active() {
+		t.Fatalf("identity or phase changed: %+v", m)
+	}
+	if err := Stop(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UpdateRoute(Route{Profile: "third", Backend: "claude", Model: "raw-c", ProfileFingerprint: "fp3"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = Read(id); m.Phase != "stopping" || m.Profile != "third" || m.ModelRouteID != "" {
+		t.Fatalf("stop request lost or stale route fields kept: %+v", m)
+	}
+	r.Finish(history.Record{Status: "error", ErrorKind: "canceled"})
+	if err := r.UpdateRoute(Route{Profile: "late"}); err == nil {
+		t.Fatal("finished registration accepted a route update")
+	}
+	if m, _ = Read(id); m.Profile != "third" || m.Phase != "done" {
+		t.Fatalf("late update changed a finished manifest: %+v", m)
+	}
+}

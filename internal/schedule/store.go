@@ -46,13 +46,22 @@ var MisfireGrace = 2 * time.Minute
 
 // Task is one stored scheduled task. It holds the prompt and run options but never a credential:
 // Profile is only a name resolved through the normal profile mechanism when the task runs.
+//
+// Profile and Model choose how a run is routed, and BuildArgs passes them on unchanged:
+//   - Profile set (with or without Model): -p [-m]. Every run is pinned to that profile and Model
+//     only overrides the profile's model. This is the legacy meaning and is never rewritten.
+//   - Model and RouteModel: model routing chooses the account at each run.
+//   - Model only on an older record: the model overrides the legacy default Profile.
+//   - Neither: the run inherits the global default when it starts. Scheduled runs carry no
+//     --caller, so no per-caller default applies.
 type Task struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name,omitempty"`
 	Prompt          string   `json:"prompt"`
 	Dir             string   `json:"dir"`
-	Profile         string   `json:"profile,omitempty"`
-	Model           string   `json:"model,omitempty"`
+	Profile         string   `json:"profile,omitempty"` // pins every run to this profile; empty leaves routing to the run command
+	Model           string   `json:"model,omitempty"`   // catalog ID or unique raw ID; see ValidateModelID
+	RouteModel      bool     `json:"route_model,omitempty"`
 	Write           bool     `json:"write,omitempty"`
 	Policy          string   `json:"execution_policy"`
 	Timeout         string   `json:"timeout,omitempty"`

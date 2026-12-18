@@ -12,6 +12,8 @@ import (
 	"github.com/zhoushoujianwork/offload/internal/config"
 	"github.com/zhoushoujianwork/offload/internal/history"
 	"github.com/zhoushoujianwork/offload/internal/live"
+	"github.com/zhoushoujianwork/offload/internal/schedule"
+	"github.com/zhoushoujianwork/offload/internal/worker"
 )
 
 func runJSON(t *testing.T, v any, args ...string) {
@@ -409,5 +411,218 @@ func TestScheduledRunsShareTheWorkerLimit(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(mark); len(strings.Fields(string(b)))/2 != 2 {
 		t.Errorf("backend starts: %q", b)
+	}
+}
+
+func storedTask(t *testing.T, id string) *schedule.Task {
+	t.Helper()
+	task, err := schedule.NewStore("").Load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+// A model with no -p is a model route: the task stores no profile, even though a config default
+// exists, so nothing silently pins it to that default.
+func TestScheduleModelOnlyStoresNoProfilePin(t *testing.T) {
+	work, _ := setup(t, okReply)
+	var created taskJSON
+	runJSON(t, &created, "schedule", "add", "--json", "--name", "routed", "--every", "1h", "--tz", "UTC", "-d", work, "-m", "claude-sonnet-4-5", "summarize")
+	if created.Profile != "" || created.Model != "claude-sonnet-4-5" {
+		t.Fatalf("model-only task: profile=%q model=%q", created.Profile, created.Model)
+	}
+	st := storedTask(t, created.ID)
+	if st.Profile != "" || st.Model != "claude-sonnet-4-5" || !st.RouteModel {
+		t.Fatalf("stored: profile=%q model=%q", st.Profile, st.Model)
+	}
+	args := strings.Join(schedule.BuildArgs(st, "r1"), " ")
+	if !strings.Contains(args, "--model claude-sonnet-4-5") || strings.Contains(args, "-p ") || strings.Contains(args, "--prefer") || strings.Contains(args, "--caller ") {
+		t.Errorf("run args for a model-only task: %s", args)
+	}
+	_, out, _ := runCLI("schedule", "show", "routed")
+	if !strings.Contains(out, "routed by model claude-sonnet-4-5") || strings.Contains(out, "profile:   cheap") {
+		t.Errorf("show must say the task is routed by model, not pinned:\n%s", out)
+	}
+	if !strings.Contains(out, "model=claude-sonnet-4-5") {
+		t.Errorf("show lost the model option:\n%s", out)
+	}
+}
+
+// A task with neither -p nor -m inherits the global default when each run starts. It stores nothing
+// about the config default that exists today.
+func TestScheduleDefaultTaskInheritsGlobalDefault(t *testing.T) {
+	work, _ := setup(t, okReply)
+	var created taskJSON
+	runJSON(t, &created, "schedule", "add", "--json", "--name", "plain", "--every", "1h", "--tz", "UTC", "-d", work, "look around")
+	if created.Profile != "" || created.Model != "" {
+		t.Fatalf("default task stored a route: profile=%q model=%q", created.Profile, created.Model)
+	}
+	if args := strings.Join(schedule.BuildArgs(storedTask(t, created.ID), "r1"), " "); strings.Contains(args, "-p ") || strings.Contains(args, "-m ") {
+		t.Errorf("default task args name a route: %s", args)
+	}
+	if _, out, _ := runCLI("schedule", "show", "plain"); !strings.Contains(out, "profile:   (default when the run starts)") {
+		t.Errorf("show:\n%s", out)
+	}
+}
+
+// -p keeps its original meaning, with or without -m: every run is pinned to that profile and -m
+// only overrides the profile's model.
+func TestSchedulePinnedProfileKeepsLegacyOverride(t *testing.T) {
+	work, _ := setup(t, okReply)
+	var pinned, both taskJSON
+	runJSON(t, &pinned, "schedule", "add", "--json", "--every", "1h", "--tz", "UTC", "-d", work, "-p", "cheap", "pinned only")
+	runJSON(t, &both, "schedule", "add", "--json", "--every", "1h", "--tz", "UTC", "-d", work, "-p", "cheap", "-m", "m-2", "pinned override")
+	if pinned.Profile != "cheap" || pinned.Model != "" || both.Profile != "cheap" || both.Model != "m-2" {
+		t.Fatalf("pinned=%+v both=%+v", pinned, both)
+	}
+	if a := strings.Join(schedule.BuildArgs(storedTask(t, pinned.ID), "r"), " "); !strings.Contains(a, "-p cheap") || strings.Contains(a, "-m ") {
+		t.Errorf("pinned args: %s", a)
+	}
+	if a := strings.Join(schedule.BuildArgs(storedTask(t, both.ID), "r"), " "); !strings.Contains(a, "-p cheap -m m-2") {
+		t.Errorf("pinned override args: %s", a)
+	}
+	// -p is still resolved when the task is saved, so a typo cannot hide until the first run.
+	if code, _, _ := runCLI("schedule", "add", "--every", "1h", "--tz", "UTC", "-d", work, "-p", "ghost", "-m", "m-2", "x"); code == 0 {
+		t.Error("unknown profile accepted together with a model")
+	}
+}
+
+// Saving a model-only task reads neither the profile config nor any catalog: only the ID's syntax
+// is checked, so the editor works with no network and an unreadable config.
+func TestScheduleModelSyntaxIsCheckedOffline(t *testing.T) {
+	work, _ := setup(t, okReply)
+	if err := os.WriteFile(config.Path(), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	worker.Preflight = func(string) error { t.Error("schedule editing touched the network"); return nil }
+	var created taskJSON
+	runJSON(t, &created, "schedule", "add", "--json", "--name", "offline", "--every", "1h", "--tz", "UTC", "-d", work, "-m", "anthropic/claude-sonnet-4", "x")
+	if created.Profile != "" || created.Model != "anthropic/claude-sonnet-4" {
+		t.Fatalf("created: %+v", created)
+	}
+	var updated taskJSON
+	runJSON(t, &updated, "schedule", "update", "offline", "--json", "-m", "gpt-5.5")
+	if updated.Model != "gpt-5.5" || updated.Profile != "" {
+		t.Fatalf("updated: %+v", updated)
+	}
+	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	for name, model := range map[string]string{"space": "claude sonnet", "flag-like": "--prefer", "control": "gpt\x1b[0m", "too long": strings.Repeat("a", 201)} {
+		if code, _, errOut := runCLI("schedule", "add", "--at", future, "-d", work, "-m", model, "x"); code == 0 || !strings.Contains(errOut, "invalid -m") {
+			t.Errorf("add accepted model %s: %d %s", name, code, errOut)
+		}
+		if code, _, errOut := runCLI("schedule", "update", "offline", "-m", model); code == 0 || !strings.Contains(errOut, "invalid -m") {
+			t.Errorf("update accepted model %s: %d %s", name, code, errOut)
+		}
+	}
+	if got := storedTask(t, created.ID); got.Model != "gpt-5.5" {
+		t.Errorf("a rejected update changed the stored model to %q", got.Model)
+	}
+}
+
+// update -m changes only the model. A stored pin stays, a missing pin stays missing, and -p ""
+// is the one way to remove a pin. Execution policy and the other options are untouched.
+func TestScheduleUpdateModelKeepsPinAndOptions(t *testing.T) {
+	work, _ := setup(t, okReply)
+	extra := filepath.Join(work, "lib")
+	if err := os.MkdirAll(extra, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var pinned, routed taskJSON
+	runJSON(t, &pinned, "schedule", "add", "--json", "--name", "pin", "--every", "1h", "--tz", "UTC", "-d", work, "-p", "cheap", "-m", "m-2", "-w",
+		"--execution-policy", "managed-development", "-t", "20m", "--idle", "3m", "--add-dir", extra, "--keep", "7", "--misfire", "run-once", "pinned task")
+	runJSON(t, &routed, "schedule", "add", "--json", "--name", "route", "--every", "1h", "--tz", "UTC", "-d", work, "-m", "m-2", "-w",
+		"--execution-policy", "managed-development", "-t", "20m", "--idle", "3m", "--add-dir", extra, "--keep", "7", "--misfire", "run-once", "routed task")
+
+	runJSON(t, &pinned, "schedule", "update", "pin", "--json", "-m", "m-3")
+	runJSON(t, &routed, "schedule", "update", "route", "--json", "-m", "m-3")
+	for _, c := range []struct {
+		id, profile string
+	}{{pinned.ID, "cheap"}, {routed.ID, ""}} {
+		got := storedTask(t, c.id)
+		if got.Profile != c.profile || got.Model != "m-3" {
+			t.Errorf("%s: update -m gave profile=%q model=%q, want profile=%q model=m-3", c.id, got.Profile, got.Model, c.profile)
+		}
+		if got.Policy != "managed-development" || !got.Write || got.Timeout != "20m" || got.Idle != "3m" || got.Keep != 7 || got.Misfire != "run-once" ||
+			len(got.AddDirs) != 1 || got.AddDirs[0] != extra {
+			t.Errorf("%s: update -m changed other options: %+v", c.id, got)
+		}
+	}
+
+	// An update that does not mention -m or -p keeps both.
+	runJSON(t, &pinned, "schedule", "update", "pin", "--json", "--keep", "9")
+	if got := storedTask(t, pinned.ID); got.Profile != "cheap" || got.Model != "m-3" || got.Keep != 9 {
+		t.Errorf("unrelated update: %+v", got)
+	}
+
+	// -p "" turns a pinned task into a model route; -m "" drops the model.
+	runJSON(t, &pinned, "schedule", "update", "pin", "--json", "-p", "")
+	if got := storedTask(t, pinned.ID); got.Profile != "" || got.Model != "m-3" {
+		t.Errorf("-p \"\" must remove only the pin: %+v", got)
+	}
+	runJSON(t, &pinned, "schedule", "update", "pin", "--json", "-m", "")
+	if got := storedTask(t, pinned.ID); got.Profile != "" || got.Model != "" || got.Policy != "managed-development" {
+		t.Errorf("-m \"\" must remove only the model: %+v", got)
+	}
+
+	// Adding -p to a model route is an explicit pin and is resolved like any other.
+	runJSON(t, &routed, "schedule", "update", "route", "--json", "-p", "cheap")
+	if got := storedTask(t, routed.ID); got.Profile != "cheap" || got.Model != "m-3" {
+		t.Errorf("explicit pin: %+v", got)
+	}
+	if code, _, _ := runCLI("schedule", "update", "route", "-p", "ghost"); code == 0 {
+		t.Error("update accepted an unknown profile")
+	}
+}
+
+// A task saved by an older version loads and updates without being rewritten into a different
+// route, and an unrelated update never re-validates its stored model.
+func TestScheduleLegacyStoredTaskSurvivesUpdate(t *testing.T) {
+	work, _ := setup(t, okReply)
+	dir := filepath.Join(filepath.Dir(schedule.Dir()), "schedules", "tasks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := func(id, extra string) string {
+		return `{"id":"` + id + `","prompt":"old prompt","dir":"` + work + `",` + extra + `"execution_policy":"managed-development","write":true,` +
+			`"timeout":"5m","schedule":{"kind":"every","expr":"1h","timezone":"UTC"},"misfire":"skip","paused":false,` +
+			`"next_run":"2099-01-01T00:00:00Z","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","consecutive_failures":0}`
+	}
+	files := map[string]string{
+		"t-old00001": legacy("t-old00001", `"profile":"cheap","model":"m-2",`),
+		"t-old00002": legacy("t-old00002", `"profile":"cheap",`),
+		"t-old00003": legacy("t-old00003", ``),
+		// A model that predates the syntax check, for example one with a space.
+		"t-old00004": legacy("t-old00004", `"model":"legacy model",`),
+	}
+	for id, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string][2]string{"t-old00001": {"cheap", "m-2"}, "t-old00002": {"cheap", ""}, "t-old00003": {"", ""}, "t-old00004": {"", "legacy model"}}
+	for id, route := range want {
+		var shown taskJSON
+		runJSON(t, &shown, "schedule", "show", id, "--json")
+		if shown.Profile != route[0] || shown.Model != route[1] {
+			t.Errorf("%s shown as profile=%q model=%q, want %v", id, shown.Profile, shown.Model, route)
+		}
+		runJSON(t, &shown, "schedule", "update", id, "--json", "--keep", "4")
+		got := storedTask(t, id)
+		if got.Profile != route[0] || got.Model != route[1] || got.Keep != 4 || got.Policy != "managed-development" || !got.Write || got.Timeout != "5m" {
+			t.Errorf("%s changed by an unrelated update: %+v", id, got)
+		}
+	}
+}
+
+func TestScheduleHelpExplainsModelRouting(t *testing.T) {
+	setup(t, okReply)
+	for _, verb := range []string{"add", "update"} {
+		_, _, errOut := runCLI("schedule", verb, "-h")
+		for _, want := range []string{"routed by model", "unique across accounts", "pins every run", "no --caller", "-p \"\""} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("schedule %s -h missing %q:\n%s", verb, want, errOut)
+			}
+		}
 	}
 }

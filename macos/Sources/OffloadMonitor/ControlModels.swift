@@ -19,6 +19,7 @@ final class ProfilesModel: ObservableObject {
     @Published private(set) var accountLoginRunning = false
     private var accountLoginProcess: Process?
     private let cli: OffloadCLI?
+    lazy var modelCatalog = ModelCatalogModel(cli: cli)
     @Published private(set) var refreshingQuota = false
     private var lastQuotaCheck: Date?
     private var accountPoller: Task<Void, Never>?
@@ -223,7 +224,7 @@ final class ProfilesModel: ObservableObject {
     }
 
     private func shouldTest(_ entry: ProfileEntry, automatic: Bool) -> Bool {
-        guard !entry.isDisabled, entry.unavailableReason != "Account disabled or sign-in required",
+        guard entry.gatewayAccount != true, !entry.isDisabled, entry.unavailableReason != "Account disabled or sign-in required",
               entry.quota?.status != "exhausted" else { return false }
         guard automatic else { return entry.isUnavailable }
         guard entry.isUnavailable || (entry.isClaudeGateway && entry.lastSuccessAt == nil) else { return false }
@@ -261,6 +262,29 @@ final class ProfilesModel: ObservableObject {
     }
 
     func refresh() { Task { _ = await reload() } }
+
+    func modelDefaults(_ args: [String] = []) async throws -> ModelDefaults {
+        guard let cli else { throw CLIError.unavailable }
+        let data = try await cli.run(["models", "default"] + args + ["--json"], commandTimeout: 25)
+        return try JSONDecoder().decode(ModelDefaults.self, from: data)
+    }
+
+    func changeGateway(_ args: [String], stdin: Data? = nil, secrets: [String] = []) async -> Bool {
+        guard let cli, !busy else { return false }
+        busy = true
+        defer { busy = false }
+        actionError = nil
+        do {
+            _ = try await cli.run(["models", "gateway"] + args + ["--json"], stdin: stdin, secrets: secrets)
+            let refreshed = await fetch(cli)
+            if !refreshed { actionError = "已保存，账号列表暂未刷新。" }
+            if !checksPaused { modelCatalog.start(refresh: true) }
+            return true
+        } catch {
+            actionError = message(error)
+            return false
+        }
+    }
 
     func refreshIfStale() {
         if let t = lastLoad, now().timeIntervalSince(t) < Self.staleAfter, loadError == nil { return }

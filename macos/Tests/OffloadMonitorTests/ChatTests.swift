@@ -161,6 +161,39 @@ final class ChatCommandTests: XCTestCase {
         XCTAssertFalse(a.contains("-w"), "no write instruction unless asked")
     }
 
+    func testFreshRunWithModelSendsMinusMAndNoProfile() {
+        let a = ChatCommand.arguments(ChatTarget(session: nil, profile: "work", model: "claude:opus-4", dir: "/w", allowWrites: false))
+        XCTAssertEqual(a, ["-m", "claude:opus-4", "-d", "/w", "-json", "-t", "30m"])
+        XCTAssertFalse(a.contains("-p"), "a catalog model is routed by Offload, not by a profile")
+        XCTAssertEqual(ChatCommand.arguments(ChatTarget(session: nil, model: "codex:gpt-5", dir: "/w", allowWrites: true)),
+                       ["-m", "codex:gpt-5", "-d", "/w", "-json", "-t", "30m", "-w"])
+    }
+
+    func testResumeNeverForwardsAModel() {
+        let a = ChatCommand.arguments(ChatTarget(session: "abc", profile: "ignored", model: "claude:opus-4", dir: "/orig", allowWrites: false))
+        XCTAssertEqual(a, ["-r", "abc", "-d", "/orig", "-json", "-t", "30m"])
+        XCTAssertFalse(a.contains("-m"), "a continuation stays on its original backend, account and model")
+        XCTAssertFalse(a.contains("-p"))
+    }
+
+    func testEmptyModelFallsBackToTheOldProfilePathAndOldInitStillWorks() {
+        XCTAssertEqual(ChatCommand.arguments(ChatTarget(session: nil, profile: "work", model: "", dir: "/w", allowWrites: false)),
+                       ["-p", "work", "-d", "/w", "-json", "-t", "30m"])
+        XCTAssertEqual(ChatCommand.arguments(ChatTarget(session: nil, profile: nil, dir: "/w", allowWrites: false)),
+                       ["-d", "/w", "-json", "-t", "30m"], "no profile and no model leaves the choice to the CLI default")
+    }
+
+    func testRunResultDecodesOldAndModelFirstRecords() throws {
+        let old = try XCTUnwrap(RunResult.decode(Data(FakeChatCLI.runOK(session: "s-old").utf8)))
+        XCTAssertEqual(old.profile, "work")
+        XCTAssertEqual(old.model, "m1")
+        let modelFirst = #"{"ts":"t","status":"ok","exit_code":0,"model":"claude:opus-4","backend":"claude","account":"acct-1","session":"s-new","result":"r","error":""}"#
+        let r = try XCTUnwrap(RunResult.decode(Data(modelFirst.utf8)))
+        XCTAssertEqual(r.model, "claude:opus-4")
+        XCTAssertNil(r.profile, "a model-routed run need not name a profile")
+        XCTAssertEqual(r.session, "s-new")
+    }
+
     func testPathKeepsExistingAndAddsToolLocationsOnce() {
         let env = ChatCommand.environment(base: ["PATH": "/custom/bin:/usr/bin", "HOME": "/h", "TOKEN": "x"], home: "/h")
         let parts = env["PATH"]!.split(separator: ":").map(String.init)
@@ -715,6 +748,208 @@ final class ChatModelTests: XCTestCase {
         n.draft = "x"
         XCTAssertTrue(n.profileMissing)
         XCTAssertFalse(n.canSend)
+    }
+
+    // MARK: model-first new chats
+
+    func testInheritedDefaultKeepsTheConfiguredProfilePath() async throws {
+        let fake = try FakeChatCLI(runJSON: FakeChatCLI.runOK(session: "sess-inh"))
+        fake.write("show.fail", "1")
+        let m = ChatModel(env: try env(fake))
+        XCTAssertNil(m.modelID, "a new chat inherits the default until a model is chosen")
+        XCTAssertNil(m.selectedModel)
+        m.draft = "hi"
+        m.send()
+        await idle(m)
+        XCTAssertEqual(Array(fake.lastArgs.prefix(2)), ["-p", "work"])
+        XCTAssertFalse(fake.lastArgs.contains("-m"))
+    }
+
+    func testCatalogEnabledChatLeavesAnInheritedModelToTheCLI() async throws {
+        let fake = try FakeChatCLI(runJSON: FakeChatCLI.runOK(session: "sess-default-model"))
+        fake.write("show.fail", "1")
+        let profiles = try profiles(["old"], active: "old")
+        let model = ChatModel(env: ChatEnv(cli: fake.cli, profiles: profiles, monitor: MonitorModel(testingSnapshot: nil),
+                                          history: HistoryModel(cli: fake.cli, debounce: 0), modelCatalog: ModelCatalogModel(testingEntries: []),
+                                          prefs: Preferences(defaults: UserDefaults(suiteName: "om-test-\(UUID().uuidString)")!),
+                                          generalWorkspace: tmp.appendingPathComponent("General")))
+        model.draft = "use the current default"
+        model.send()
+        await idle(model)
+        XCTAssertFalse(fake.lastArgs.contains("-p"))
+        XCTAssertFalse(fake.lastArgs.contains("-m"))
+    }
+
+    func testChosenModelGoesToTheCLIAsMinusMWithoutProfile() async throws {
+        let fake = try FakeChatCLI(runJSON: FakeChatCLI.runOK(session: "sess-model"))
+        fake.write("show.fail", "1")
+        let p = try profiles(["work", "alt"], active: "work")
+        let m = ChatModel(env: try env(fake, profiles: p))
+        m.chooseModel("  claude:opus-4 ")
+        XCTAssertEqual(m.selectedModel, "claude:opus-4", "surrounding whitespace is trimmed")
+        m.draft = "hi"
+        XCTAssertTrue(m.canSend)
+        m.send()
+        await idle(m)
+        let general = tmp.appendingPathComponent("General").path
+        XCTAssertEqual(fake.lastArgs, ["-m", "claude:opus-4", "-d", general, "-json", "-t", "30m"])
+        XCTAssertFalse(fake.lastArgs.contains("-p"), "no profile choice is sent for a new task")
+        XCTAssertEqual(fake.read("run.stdin"), "hi")
+        XCTAssertEqual(m.conversationID, "sess-model")
+        XCTAssertFalse(m.isNew)
+        XCTAssertNil(m.selectedModel, "after the first run the chat is a continuation, not a model choice")
+    }
+
+    func testContinuationAfterAModelRunResumesTheSessionWithoutAnyModel() async throws {
+        let fake = try FakeChatCLI(runJSON: FakeChatCLI.runOK(session: "sess-pin"))
+        fake.write("show.fail", "1")
+        let m = ChatModel(env: try env(fake))
+        m.chooseModel("codex:gpt-5")
+        m.draft = "first"
+        m.send()
+        await idle(m)
+        XCTAssertEqual(Array(fake.lastArgs.prefix(2)), ["-m", "codex:gpt-5"])
+        m.chooseModel("claude:opus-4")
+        XCTAssertNil(m.selectedModel, "a chat with a session ignores a later model choice")
+        m.draft = "second"
+        m.send()
+        await idle(m)
+        XCTAssertEqual(Array(fake.lastArgs.prefix(2)), ["-r", "sess-pin"])
+        XCTAssertFalse(fake.lastArgs.contains("-m"))
+        XCTAssertFalse(fake.lastArgs.contains("-p"))
+        XCTAssertEqual(fake.runCount, 2)
+    }
+
+    func testSavedChatResumesOnItsOwnBackendEvenAfterAModelWasChosenElsewhere() async throws {
+        let fake = try FakeChatCLI(runJSON: FakeChatCLI.runOK(session: "sess-1"))
+        let s = try HistoryList.decode(Data(FakeChatCLI.list([FakeChatCLI.summary(id: "sess-1", dir: tmp.path)]).utf8)).conversations[0]
+        fake.write("show.json", FakeChatCLI.show(summary: FakeChatCLI.summary(id: "sess-1", dir: tmp.path), runs: [FakeChatCLI.run(id: "r1", task: "one", result: "a")]))
+        let m = ChatModel(env: try env(fake))
+        m.chooseModel("claude:opus-4")
+        m.openExisting(s)
+        await waitUntil { m.entries.count == 2 }
+        XCTAssertNil(m.modelID, "opening a saved chat drops any pending model choice")
+        m.chooseModel("codex:gpt-5")
+        XCTAssertNil(m.selectedModel)
+        m.draft = "again"
+        m.send()
+        await idle(m)
+        XCTAssertEqual(fake.lastArgs, ["-r", "sess-1", "-d", tmp.path, "-json", "-t", "30m"])
+    }
+
+    func testModelChoiceIsLockedWhileRunningAndClearingReturnsToInheritedDefault() async throws {
+        let fake = try FakeChatCLI(mode: .slow, runJSON: FakeChatCLI.runOK(session: "sess-lock", status: "error", exit: 130))
+        fake.write("show.fail", "1")
+        let m = ChatModel(env: try env(fake))
+        m.chooseModel("claude:opus-4")
+        m.chooseModel(nil)
+        XCTAssertNil(m.selectedModel, "nil returns to the inherited default")
+        m.chooseModel("claude:opus-4")
+        m.chooseModel("")
+        XCTAssertNil(m.selectedModel, "an empty ID also means inherit")
+        m.chooseModel("claude:opus-4")
+        m.draft = "go"
+        m.send()
+        _ = await fake.waitForFile("ready")
+        m.chooseModel("codex:gpt-5")
+        XCTAssertEqual(m.modelID, "claude:opus-4", "locked while a run is in flight")
+        m.stop()
+        await idle(m)
+    }
+
+    func testExplicitProfileReplacesAnEarlierModelChoice() async throws {
+        let fake = try FakeChatCLI(runJSON: FakeChatCLI.runOK(session: "sess-prof"))
+        fake.write("show.fail", "1")
+        let m = ChatModel(env: try env(fake, profiles: try profiles(["work", "alt"], active: "work")))
+        m.chooseModel("claude:opus-4")
+        m.chooseProfile("alt")
+        XCTAssertNil(m.selectedModel)
+        m.draft = "hi"
+        m.send()
+        await idle(m)
+        XCTAssertEqual(Array(fake.lastArgs.prefix(2)), ["-p", "alt"], "the old explicit profile path still works")
+    }
+
+    func testModelRoutedChatIsNotBlockedByTheInheritedProfile() async throws {
+        let fake = try FakeChatCLI()
+        let gone = ChatModel(env: try env(fake, profiles: try profiles(["other"], active: "other")))
+        gone.chooseProfile("ghost")
+        gone.draft = "x"
+        XCTAssertFalse(gone.canSend, "the inherited default still needs a usable profile")
+        gone.chooseModel("claude:opus-4")
+        XCTAssertFalse(gone.profileMissing)
+        XCTAssertTrue(gone.canSend, "a catalog model does not depend on the profile name")
+
+        let none = ChatModel(env: ChatEnv(cli: fake.cli, profiles: ProfilesModel(testingSnapshot: nil), monitor: MonitorModel(testingSnapshot: nil),
+                                          history: HistoryModel(cli: fake.cli, debounce: 0), prefs: Preferences(defaults: UserDefaults(suiteName: "om-test-\(UUID().uuidString)")!),
+                                          generalWorkspace: tmp.appendingPathComponent("General")))
+        none.draft = "x"
+        XCTAssertEqual(none.blockReason, "No profile is selected. Choose one in Settings > Profiles.")
+        none.chooseModel("claude:opus-4")
+        XCTAssertNil(none.blockReason)
+    }
+
+    func testSwitchOffBlocksAModelRunBeforeAnyCommandStarts() async throws {
+        let fake = try FakeChatCLI()
+        let off = try OffloadSwitch.decode(Data(OffloadSwitchTests.doc(enabled: false).utf8))
+        let d = UserDefaults(suiteName: "om-test-\(UUID().uuidString)")!
+        let e = ChatEnv(cli: fake.cli, profiles: try profiles(), monitor: MonitorModel(testingSnapshot: nil), history: HistoryModel(cli: fake.cli, debounce: 0),
+                        offloadSwitch: OffloadSwitchModel(testing: off), prefs: Preferences(defaults: d), generalWorkspace: tmp.appendingPathComponent("General"))
+        let m = ChatModel(env: e)
+        m.chooseModel("claude:opus-4")
+        m.draft = "hello"
+        XCTAssertEqual(m.blockReason, SwitchPresentation.chatBlockReason)
+        m.send()
+        XCTAssertEqual(fake.runCount, 0)
+    }
+
+    func testModelRunFailureReturnsTheMessageAndKeepsTheModelChoice() async throws {
+        let fake = try FakeChatCLI(mode: .hang)
+        fake.write("offload", "#!/bin/sh\ncat >/dev/null\necho 'offload: no account serves this model' >&2\nexit 2\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.exe.path)
+        let m = ChatModel(env: try env(fake))
+        m.chooseModel("claude:opus-4")
+        m.draft = "keep me"
+        m.send()
+        await idle(m)
+        XCTAssertEqual(m.draft, "keep me", "nothing ran, so the message returns to the composer")
+        XCTAssertTrue(m.isNew)
+        XCTAssertEqual(m.selectedModel, "claude:opus-4", "the user can fix the problem and send again on the same model")
+        XCTAssertNotNil(m.notice)
+    }
+
+    func testModelRoutedFirstRunRecordsNoInheritedProfileWhenTheResultNamesNone() async throws {
+        let json = #"{"ts":"2026-10-29 20:00:00","status":"ok","exit_code":0,"model":"claude:opus-4","session":"sess-nop","result":"done","error":""}"#
+        let fake = try FakeChatCLI(runJSON: json)
+        fake.write("show.fail", "1")
+        let m = ChatModel(env: try env(fake))
+        m.chooseModel("claude:opus-4")
+        m.draft = "hi"
+        m.send()
+        await idle(m)
+        XCTAssertEqual(m.summary?.profile, "", "the active profile was not used, so it is not reported as the chat's profile")
+        XCTAssertEqual(m.entries.last?.meta?.profile, "")
+        XCTAssertEqual(m.entries.last?.meta?.model, "claude:opus-4")
+        XCTAssertNil(m.missingProfile, "no profile binding exists, so there is nothing to restore")
+    }
+
+    func testModelSelectedNewChatRendersOffscreen() throws {
+        let fake = try FakeChatCLI()
+        let d = UserDefaults(suiteName: "om-test-\(UUID().uuidString)")!
+        let longID = "claude:" + String(repeating: "very-long-model-id-", count: 8)
+        let catalog = ModelCatalogModel(testingEntries: [
+            ModelCatalogEntry(id: longID, name: longID, rawModelID: longID, backend: "claude", providers: 2, available: 1),
+            ModelCatalogEntry(id: "codex:gpt-5", name: "gpt-5", rawModelID: "gpt-5", backend: "codex", providers: 1, available: 0)])
+        let env = ChatEnv(cli: fake.cli, profiles: ProfilesModel(testingSnapshot: try ProfilesSnapshot.decode(Data(Fixtures.profiles([Fixtures.profile(name: "w")], active: "w").utf8))),
+                          monitor: MonitorModel(testingSnapshot: nil), history: HistoryModel(testingItems: []), modelCatalog: catalog, prefs: Preferences(defaults: d))
+        let chat = ChatModel(env: env)
+        chat.chooseModel(longID)
+        let size = NSSize(width: 760 - ChatLayout.sidebar, height: 520)
+        let host = NSHostingView(rootView: ChatDetailView(chat: chat, profiles: env.profiles, monitor: env.monitor))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(host.frame.size, size, "a long model ID cannot resize the pane")
     }
 
     func testLocalChatsSectionListsUnsentAndRunningButNotCompletedHistory() async throws {

@@ -194,16 +194,26 @@ func resumeTask(id string, stdout, stderr io.Writer) int {
 	commandArgs := append([]string(nil), m.ResumeCommand...)
 	directory := m.ResumeDirectory
 	if len(commandArgs) == 0 {
-		cfg, err := execution.LoadConfig(config.Path(), m.Profile)
-		if err != nil {
-			return fail(stderr, err)
-		}
-		if execution.ProfileFingerprint(cfg) != m.ProfileFingerprint && m.Model != "" {
-			// A model upgrade may account for the difference. Still verify every field against the saved digest.
-			cfg.Profile.Model = m.Model
-		}
-		if execution.ProfileFingerprint(cfg) != m.ProfileFingerprint {
-			return fail(stderr, errors.New("original profile configuration changed; restore it before resuming"))
+		if m.ModelProviderID != "" {
+			cfg, err := config.Load(config.Path())
+			if err != nil {
+				return fail(stderr, err)
+			}
+			if _, err := pinnedCLIModel(cfg, m.ModelProviderID, m.ModelRouteID, m.Backend, m.Model, m.ProfileFingerprint); err != nil {
+				return fail(stderr, err)
+			}
+		} else {
+			cfg, err := execution.LoadConfig(config.Path(), m.Profile)
+			if err != nil {
+				return fail(stderr, err)
+			}
+			if execution.ProfileFingerprint(cfg) != m.ProfileFingerprint && m.Model != "" {
+				// A model upgrade may account for the difference. Still verify every field against the saved digest.
+				cfg.Profile.Model = m.Model
+			}
+			if execution.ProfileFingerprint(cfg) != m.ProfileFingerprint {
+				return fail(stderr, errors.New("original profile configuration changed; restore it before resuming"))
+			}
 		}
 		binary, err := os.Executable()
 		if err != nil {

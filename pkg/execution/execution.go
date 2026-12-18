@@ -88,6 +88,8 @@ type ProcessEnvironment struct {
 type RunEvent = runevents.Event
 
 type Request struct {
+	// ModelBinding pins a RunModel continuation to the account that created it.
+	ModelBinding *ModelBinding
 	// Context opts into AGH's versioned execution contract.
 	Context *ContextExecution `json:"context,omitempty"`
 	// ProcessEnvironment optionally changes this run's child environment only.
@@ -157,6 +159,7 @@ var ErrTurnClosed = worker.ErrTurnClosed
 // Result is execution evidence, never task acceptance. Missing usage/cost stays
 // nil. RawRecord preserves the complete private CLI/history-compatible record.
 type Result struct {
+	ModelBinding                                *ModelBinding   `json:"model_binding,omitempty"`
 	ContextReceipt                              *ContextReceipt `json:"context_receipt,omitempty"`
 	EnvironmentDirectory                        string
 	MonitorError                                error

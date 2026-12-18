@@ -72,7 +72,7 @@ struct PopoverView: View {
             HStack(spacing: 12) {
                 PanelSegments("Period", values: StatsPeriod.allCases, selection: $model.period,
                               help: { $0.explanation }) { $0.label }
-                ProfileMenu(profiles: profiles)
+                ModelSettingsButton(profiles: profiles)
             }
         }
         .padding(.horizontal, 12)
@@ -238,74 +238,31 @@ struct StatusSummary: View {
     }
 }
 
-/// The profile new runs use, as a compact header menu. Choosing one makes it the saved default.
-struct ProfileMenu: View {
+/// Shows the model for new runs and opens the shared model settings.
+struct ModelSettingsButton: View {
     @ObservedObject var profiles: ProfilesModel
 
     var body: some View {
-        Menu {
-            if let s = profiles.snapshot {
-                if profiles.isStale {
-                    Text("Profile list may be out of date: the last refresh failed").font(.caption)
-                    Button("Retry") { profiles.refresh() }
-                    Divider()
-                }
-                if let recent = s.profiles.compactMap({ $0.modelPolicy?.history?.last }).max(by: { $0.at < $1.at }),
-                   let date = ModelUpdatePolicy.date(recent.at), Date().timeIntervalSince(date) < 86400 {
-                    Label(recent.summary, systemImage: "arrow.triangle.2.circlepath")
-                    Divider()
-                }
-                Text("Used for new runs").font(.caption)
-                ForEach(s.profiles) { p in
-                    Button {
-                        Task { await profiles.use(p.name) }
-                    } label: {
-                        let t = ProfilePresentation.menuTitle(p)
-                        if p.isDisabled { Text(t) }
-                        else if p.name == s.active { Label(t, systemImage: "checkmark") }
-                        else if p.isUnavailable { Label(t, systemImage: "exclamationmark.triangle") }
-                        else { Text(t) }
-                    }
-                    .disabled(p.isDisabled)
-                    .help(p.isUnavailable ? p.unavailableDetail : "")
-                }
-                if s.overriddenByEnvironment {
-                    Divider()
-                    Text("OFFLOAD_PROFILE overrides the saved default").font(.caption)
-                }
-                Divider()
-                Button("Profile settings") { AppState.shared.showSettings(tab: .profiles) }
-            } else {
-                Text(profiles.loadError ?? "Loading profiles…")
-                Button("Retry") { profiles.refresh() }
-            }
+        Button {
+            AppState.shared.showSettings(tab: .profiles)
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: "slider.horizontal.3").font(.system(size: 11))
+                Image(systemName: "slider.horizontal.3")
                 Text(title).font(.system(size: 10.5)).lineLimit(1).truncationMode(.middle)
             }
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.visible)
+        .buttonStyle(.borderless)
+        .controlSize(.small)
         .frame(width: 150, alignment: .trailing)
-        .disabled(profiles.busy)
-        .help(help)
+        .accessibilityLabel("模型设置")
+        .accessibilityValue(title)
+        .help(profiles.snapshot?.overriddenByEnvironment == true ? "OFFLOAD_PROFILE 正在覆盖全局默认模型" : "设置新任务的默认模型")
         .onAppear { profiles.refreshIfStale() }
     }
 
     private var title: String {
-        guard let s = profiles.snapshot else { return profiles.loadError == nil ? "Profile…" : "Profile ⚠" }
-        if s.active.isEmpty { return "No profile" }
-        let name = s.overriddenByEnvironment ? "\(s.active) (env)" : s.active
-        return profiles.isStale ? "\(name) ⚠" : name
-    }
-
-    private var help: String {
-        if let s = profiles.snapshot {
-            let stale = profiles.isStale ? "Unavailable: the profile list could not be refreshed (\(profiles.loadError ?? "unknown error")). Showing the last known state.\n" : ""
-            return stale + s.activeDescription + (profiles.actionError.map { "\n" + $0 } ?? "")
-        }
-        return profiles.loadError ?? "Loading profiles…"
+        let model = profiles.snapshot?.modelForNewRuns ?? ""
+        return model.isEmpty ? "模型设置" : model
     }
 }
 

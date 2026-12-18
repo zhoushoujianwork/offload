@@ -79,7 +79,7 @@ struct MonitorPanel<Content: View>: View {
                         Text(enabled.map { $0 ? "Offload 已启用" : "Offload 已停用" } ?? "Offload 状态未知")
                     }
                 }
-                if !settings { ProfileMenu(profiles: profiles) }
+                if !settings { ModelSettingsButton(profiles: profiles) }
                 Spacer()
                 if settings {
                     Label("凭证保存在本机", systemImage: "lock")

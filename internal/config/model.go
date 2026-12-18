@@ -19,6 +19,9 @@ func SetModel(path, name, model string) error {
 	if !ok {
 		return fmt.Errorf("unknown profile %q", name)
 	}
+	if p.IsAccountOnly() {
+		return errAccountStoresNoModel(name)
+	}
 	p.Model = strings.TrimSpace(model)
 	c.Profiles[name] = p
 	if _, _, err := c.Resolve(name); err != nil {

@@ -63,6 +63,9 @@ func StoreModel(path, name string, original Profile, model string, policy ModelP
 		return err
 	}
 	if model != current.Model {
+		if current.GatewayAccount {
+			return errAccountStoresNoModel(name)
+		}
 		entry["model"], _ = json.Marshal(model)
 	}
 	profiles[name], err = json.Marshal(entry)

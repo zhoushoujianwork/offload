@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,8 +150,31 @@ func writeSettingsConfig(t *testing.T, contents string) {
 
 func runSettingsTest(f *fakePrompt) (code int, out, errOut string) {
 	var o, e bytes.Buffer
-	code = runSettings(f, &o, &e)
+	code = runSettingsMenu(f, &o, &e, "Profile", func(cfg *config.Config) string {
+		return cfg.Default
+	}, settingsProfile)
 	return code, o.String(), e.String()
+}
+
+func TestSettingsSelectsAModelFromCatalog(t *testing.T) {
+	settingsEnv(t)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"model-from-catalog","display_name":"Catalog Model"}]}`)
+	}))
+	defer gateway.Close()
+	writeSettingsConfig(t, fmt.Sprintf(`{"default":"old","profiles":{"old":{"base_url":%q,"model":"legacy","token":"local-fixture"}}}`, gateway.URL))
+	f := &fakePrompt{steps: []step{choose(0), choose(0), choose(2)}}
+	var stdout, stderr bytes.Buffer
+	if code := runSettings(f, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("settings code=%d stderr=%q", code, stderr.String())
+	}
+	cfg, err := config.Load(config.Path())
+	if err != nil || cfg.DefaultModel != "claude:model-from-catalog" || cfg.Default != "old" {
+		t.Fatalf("model selection did not preserve the legacy default: %+v %v", cfg, err)
+	}
+	if !strings.Contains(f.calls[1].choices[0], "Catalog Model") {
+		t.Fatalf("catalog model missing in setting choices: %v", f.calls[1].choices)
+	}
 }
 
 func assertNoANSI(t *testing.T, s string) {

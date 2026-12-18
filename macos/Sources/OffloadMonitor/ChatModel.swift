@@ -43,13 +43,17 @@ final class ChatEnv {
     let history: HistoryModel
     /// Nil in tests that do not exercise the switch; nil never blocks a send (the CLI still refuses it).
     let offloadSwitch: OffloadSwitchModel?
+    /// The app-wide model list that feeds the new-chat model picker. Pass `profiles.modelCatalog` where the app builds
+    /// the environment. Nil hides the picker, and new chats keep the configured default (`-p <active profile>`).
+    let modelCatalog: ModelCatalogModel?
     var prefs: Preferences
     var generalWorkspace: URL
 
     init(cli: OffloadCLI?, profiles: ProfilesModel, monitor: MonitorModel, history: HistoryModel,
-         offloadSwitch: OffloadSwitchModel? = nil,
+         offloadSwitch: OffloadSwitchModel? = nil, modelCatalog: ModelCatalogModel? = nil,
          prefs: Preferences = Preferences(), generalWorkspace: URL = Workspaces.general()) {
         self.offloadSwitch = offloadSwitch
+        self.modelCatalog = modelCatalog
         self.cli = cli
         self.profiles = profiles
         self.monitor = monitor
@@ -83,6 +87,9 @@ final class ChatModel: ObservableObject, Identifiable {
     @Published var allowWrites = false
     /// New chats: the profile new runs will use, captured from the active profile when the chat is opened.
     @Published var profileName: String
+    /// New chats: the provider-qualified catalog model ID the first run will use. Nil inherits the configured default,
+    /// which keeps the old path (`-p <active profile>`). Never applies to a conversation that already has a session.
+    @Published private(set) var modelID: String?
     /// New chats: a folder the user chose. Nil means the General workspace.
     @Published var workspace: String?
     /// Resumed chats whose original folder is gone: an explicit replacement.
@@ -129,7 +136,9 @@ final class ChatModel: ObservableObject, Identifiable {
 
     /// An unsent new chat tracks the active profile until the user picks one. A chat that already has a session never changes profile.
     private func followActiveProfile(_ s: ProfilesSnapshot?) {
-        guard isNew, !isBusy, !profileChosen, let s, !s.active.isEmpty else { return }
+        guard isNew, !isBusy, !profileChosen else { return }
+        if env.modelCatalog != nil { objectWillChange.send() }
+        guard let s, !s.active.isEmpty else { return }
         if profileName != s.active { profileName = s.active }
     }
 
@@ -138,13 +147,38 @@ final class ChatModel: ObservableObject, Identifiable {
         guard isNew, !isBusy else { return }
         profileChosen = true
         profileName = name
+        // An explicit profile is the old path, so it replaces an earlier model choice instead of being ignored.
+        modelID = nil
     }
+
+    /// The user's model choice for a new chat. An empty or nil ID returns to the inherited default. Ignored for
+    /// existing conversations (they stay on their original backend and account) and while a run is in flight.
+    func chooseModel(_ id: String?) {
+        guard isNew, !isBusy else { return }
+        let trimmed = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        modelID = trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// The model the next fresh run will request with `-m`. Nil for existing conversations and for the inherited default.
+    var selectedModel: String? { isNew ? modelID : nil }
 
     /// Profiles a new chat can pick from.
     var profileChoices: [ProfileEntry] { env.profiles.snapshot?.profiles ?? [] }
     var profileMissing: Bool {
-        guard isNew, !profileName.isEmpty, let snap = env.profiles.snapshot else { return false }
+        guard isNew, selectedModel == nil, !profileName.isEmpty, let snap = env.profiles.snapshot else { return false }
         return snap.entry(profileName) == nil
+    }
+
+    /// The profile the next run is bound to by name. Nil for a model-routed new chat, which sends no `-p`.
+    private var followsModelSettings: Bool { env.modelCatalog != nil && !profileChosen }
+
+    private var boundProfile: String? {
+        if !isNew { return originalProfile }
+        return selectedModel == nil && !followsModelSettings ? profileName : nil
+    }
+
+    var chosenOrDefaultModel: String {
+        selectedModel ?? (followsModelSettings ? env.profiles.snapshot?.modelForNewRuns ?? "" : "")
     }
 
     var sidebarTitle: String {
@@ -192,7 +226,8 @@ final class ChatModel: ObservableObject, Identifiable {
     }
 
     var missingProfile: String? {
-        guard !isNew, !originalProfile.isEmpty, let snap = env.profiles.snapshot else { return nil }
+        guard !isNew, summary?.modelProviderId == nil, !originalProfile.isEmpty,
+              let snap = env.profiles.snapshot else { return nil }
         return snap.entry(originalProfile) == nil ? originalProfile : nil
     }
 
@@ -204,10 +239,12 @@ final class ChatModel: ObservableObject, Identifiable {
         if phase == .loading { return "Loading the conversation…" }
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Type a message first." }
         if externalBusy { return "Another offload run is using this conversation. Send is available when it finishes." }
-        if let entry = env.profiles.snapshot?.entry(isNew ? profileName : originalProfile), entry.isDisabled {
+        if let name = boundProfile, let entry = env.profiles.snapshot?.entry(name), entry.isDisabled {
             return entry.accountDisabled == true ? "关联账号已停用，请先启用账号。" : "该 Profile 已停用。"
         }
         if isNew {
+            // A chosen model routes by catalog, so the inherited profile is not consulted.
+            if selectedModel != nil || followsModelSettings { return nil }
             if profileName.isEmpty { return "No profile is selected. Choose one in Settings > Profiles." }
             if profileMissing { return "The profile “\(profileName)” no longer exists. Choose another." }
             return nil
@@ -226,6 +263,7 @@ final class ChatModel: ObservableObject, Identifiable {
         conversationID = s.id
         summary = s
         profileName = s.profile
+        modelID = nil
         entries = []
         allowWrites = false
         Task { await loadDetail() }
@@ -233,6 +271,7 @@ final class ChatModel: ObservableObject, Identifiable {
 
     func openByID(_ id: String) {
         conversationID = id
+        modelID = nil
         entries = []
         allowWrites = false
         Task { await loadDetail() }
@@ -307,7 +346,10 @@ final class ChatModel: ObservableObject, Identifiable {
             dir = effectiveDir
             guard Workspaces.exists(dir) else { notice = "That folder does not exist. Choose a folder to continue."; return }
         }
-        let target = ChatTarget(session: isNew ? nil : session, profile: isNew ? profileName : nil, dir: dir, allowWrites: allowWrites)
+        // With no explicit selection the CLI applies the current defaults. A continuation carries only its session.
+        let model = selectedModel
+        let target = ChatTarget(session: isNew ? nil : session, profile: isNew ? boundProfile : nil, model: model,
+                                dir: dir, allowWrites: allowWrites)
 
         notice = nil
         notPersisted = false
@@ -346,6 +388,8 @@ final class ChatModel: ObservableObject, Identifiable {
     }
 
     private func finish(_ o: ChatOutcome, task: String, stamp: String, dir: String) async {
+        // Read before `conversationID` changes below: a model-routed first run has no profile name to report.
+        let sentProfile = boundProfile ?? ""
         control = nil
         ownPID = nil
         live = nil
@@ -372,7 +416,7 @@ final class ChatModel: ObservableObject, Identifiable {
         if text.isEmpty { text = r?.error ?? o.message ?? "" }
         if o.kind == .stopped { text = text.isEmpty ? "Stopped." : text }
         let meta = ChatEntry.Meta(status: o.kind == .stopped ? "stopped" : (r?.status ?? "error"), ts: r?.ts ?? "",
-                                  model: r?.model ?? "", profile: r?.profile ?? (isNew ? profileName : originalProfile),
+                                  model: r?.model ?? "", profile: r?.profile ?? sentProfile,
                                   elapsedMs: r?.elapsedMs, usage: r?.salvaged == true ? nil : r?.usage,
                                   costUsd: r?.salvaged == true ? nil : r?.costUsd,
                                   salvaged: r?.salvaged ?? false, error: r?.error ?? "")
@@ -390,9 +434,10 @@ final class ChatModel: ObservableObject, Identifiable {
         if let sid = sessionID, isNew || conversationID == nil || conversationID == sid {
             conversationID = sid
             if summary == nil || summary?.session.isEmpty == true {
-                summary = ConversationSummary(id: sid, session: sid, title: String(task.prefix(80)), dir: dir, profile: r?.profile ?? profileName,
+                summary = ConversationSummary(id: sid, session: sid, title: String(task.prefix(80)), dir: dir, profile: r?.profile ?? sentProfile,
                                               backend: "", model: r?.model ?? "", startedAt: r?.ts ?? "", updatedAt: r?.ts ?? "", runCount: 1,
-                                              status: r?.status ?? "", active: false, usage: nil, usageRuns: 0, costUsd: nil, costRuns: 0)
+                                              status: r?.status ?? "", active: false, usage: nil, usageRuns: 0, costUsd: nil, costRuns: 0,
+                                              modelProviderId: r?.modelProviderId)
             }
         }
         env.monitor.refreshNow()

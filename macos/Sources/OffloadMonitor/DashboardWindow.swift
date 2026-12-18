@@ -28,14 +28,22 @@ final class AppState {
         offloadSwitch = OffloadSwitchModel(cli: cli)
         history = HistoryModel(cli: cli)
         motion = MotionController(monitor: model)
-        chats = ChatStore(env: ChatEnv(cli: cli, profiles: profiles, monitor: model, history: history, offloadSwitch: offloadSwitch))
+        chats = ChatStore(env: ChatEnv(cli: cli, profiles: profiles, monitor: model, history: history,
+                                      offloadSwitch: offloadSwitch, modelCatalog: profiles.modelCatalog))
         accounts.onLogin = { [weak profiles] backend, name in profiles?.checkAfterLogin(backend, name) }
-        accounts.onDidChangeAccounts = { [weak profiles] in profiles?.refresh() }
+        accounts.onDidChangeAccounts = { [weak profiles] in
+            guard let profiles else { return }
+            profiles.refresh()
+            if profiles.modelCatalog.hasLoaded { profiles.modelCatalog.start(refresh: true) }
+        }
         // Profile checks are real model calls: none start while Offload is off, and a running batch stops at once.
         profiles.checksBlocked = { [offloadSwitch] in offloadSwitch.isOff }
         profiles.managedAccounts = accounts
         profiles.startAccountPolling()
-        offloadSwitch.onDisabled = { [weak profiles] in profiles?.cancelTests() }
+        offloadSwitch.onDisabled = { [weak profiles] in
+            profiles?.cancelTests()
+            profiles?.modelCatalog.cancel()
+        }
         offloadSwitch.onChanged = { [weak profiles] in profiles?.syncChecksPaused() }
         updates.configureLifecycle(blocker: { [weak self] in
             guard let self else { return "Waiting for the app lifecycle." }
