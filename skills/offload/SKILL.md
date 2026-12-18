@@ -31,9 +31,9 @@ Because the worker cannot see your conversation, its brief must stand alone: abs
 
 ## Model-first runs
 
-Newer offload versions save defaults as a model, globally and per caller, and pick the account that serves it. Check this before the profile path below, once per new run:
+Newer offload versions save defaults as a model, and pick an enabled account that serves the chosen model. Check this before the profile path below, once per new run:
 
-1. Run `offload models default --caller <caller> --json`. `--caller` is required so the caller's own saved model applies. The JSON reports the global `default_model` and the per-caller `caller_models`.
+1. Run `offload models default --caller <caller> --json`. Read the global `default_model`. Older CLIs can also return `caller_models`, which older versions apply first.
 2. If a model is saved for this caller or globally, start the run as `offload --caller <caller> "task"` with no -p, --prefer or -m. The account pool for that model is automatic, including same-model account fallback. Do not pick, probe or rotate accounts yourself, and do not read quota to choose one.
 3. Add `-m <model>` only for an explicit user request or a choice the user authorized. Use an exact ID from `offload models --json` (the qualified catalog ID when a raw ID is ambiguous), never a guess. `offload models --json` lists the choices; it is not a reason to switch models. Do not combine `-m` with `-p` unless the user named that profile: `-p` with `-m` is the older pinned override, which keeps that profile and only replaces its model.
 4. Use the profile path in the next section unchanged, including `--prefer` for a caller pool, when the CLI has no models command (older CLI), the JSON has no `default_model` or `caller_models`, no model is saved for the caller or globally, or the user set `OFFLOAD_PROFILE` or named a profile.
@@ -239,7 +239,7 @@ Report each external worker's status/exit code, profile/model, session, turns, e
 
 - `offload profiles` — list gateway profiles without tokens; `-p name` overrides `OFFLOAD_PROFILE`, the `--caller` default and config `default`.
 - `offload default --caller ID [profile]` — show or set the profile new runs with `--caller ID` use.
-- `offload models default --caller ID --json` — the saved global `default_model` and per-caller `caller_models`; `offload models --json` lists models for an explicit, authorized choice.
+- `offload models default --caller ID --json` — the global `default_model`; `offload models --json` lists models for an explicit, authorized choice.
 - `offload profile disable|enable|delete <name>` and `offload accounts remove <name>` — user-managed profile and account lifecycle; run them only when the user asks.
 - `offload ls [n]` — recent runs with estimated cost, compact token usage and elapsed time; missing costs show `N/A`, with details in `offload show <session>`.
 - `offload stats [--json] [--period today|week|month|all]` — aggregate runs, unique sessions, per-run tokens and estimated costs, with coverage and project/model breakdowns. Cached input is a subset of input. `--json` also has a `trend` of hourly (today) or daily (week, month, last 30 days for all) points with the same coverage fields. Legacy Claude costs and salvaged accounting are excluded from totals; missing data is not zero. The macOS Offload Monitor app consumes this JSON and shows live workers alongside history.

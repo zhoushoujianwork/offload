@@ -5,6 +5,7 @@ struct GatewayAccountsView: View {
     @ObservedObject var catalog: ModelCatalogModel
     let entries: [ProfileEntry]
     @State private var editing: GatewayEditorTarget?
+    @State private var modelTarget: AccountModelTarget?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -18,10 +19,12 @@ struct GatewayAccountsView: View {
                 .disabled(profiles.busy || !profiles.isAvailable)
             }
             ForEach(accounts) { entry in
+                let providerID = "gateway:" + (entry.gatewayGroup ?? entry.name)
                 HStack(spacing: 9) {
                     Image(systemName: "cloud").foregroundStyle(Color.monitorAccent)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(entry.name).fontWeight(.medium)
+                        AccountDisplayName(catalog: catalog, providerID: providerID,
+                                           fallback: entry.name).fontWeight(.medium)
                         if !entry.baseUrl.isEmpty {
                             Text(entry.baseUrl).font(.caption).foregroundStyle(.secondary).truncationMode(.middle)
                         }
@@ -29,7 +32,8 @@ struct GatewayAccountsView: View {
                     Spacer()
                     Text(status(entry))
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("编辑") { editing = GatewayEditorTarget(entry: entry) }
+                    Button("编辑账号") { modelTarget = AccountModelTarget(id: providerID) }
+                    Button("连接设置") { editing = GatewayEditorTarget(entry: entry) }
                     Button(entry.isDisabled ? "启用" : "停用") {
                         Task { _ = await profiles.changeGateway([entry.isDisabled ? "enable" : "disable", entry.name]) }
                     }
@@ -44,6 +48,9 @@ struct GatewayAccountsView: View {
         }
         .sheet(item: $editing) { target in
             GatewayAccountEditor(profiles: profiles, entry: target.entry)
+        }
+        .sheet(item: $modelTarget) { target in
+            AccountModelEditor(profiles: profiles, providerID: target.id)
         }
     }
 

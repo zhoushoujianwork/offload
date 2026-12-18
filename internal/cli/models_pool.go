@@ -17,7 +17,12 @@ import (
 	"github.com/zhoushoujianwork/offload/internal/modelpool"
 )
 
-const modelsUsage = "usage: offload models [--json] [--refresh] | models default [--caller CALLER] [MODEL|--clear] [--json] | models gateway save --json | models gateway enable|disable NAME [--json]"
+const modelsUsage = `usage: offload models [--json] [--refresh]
+  offload models default [MODEL|--clear] [--json]
+  offload models account catalog ID --json [--refresh]
+  offload models account save --json
+  offload models gateway save --json
+  offload models gateway enable|disable NAME [--json]`
 
 var gatewayName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
@@ -28,11 +33,7 @@ type modelDefaultsResponse struct {
 }
 
 func modelDefaultsOf(cfg *config.Config) modelDefaultsResponse {
-	callers := cfg.CallerModels
-	if callers == nil {
-		callers = map[string]string{}
-	}
-	return modelDefaultsResponse{SchemaVersion: 1, DefaultModel: cfg.DefaultModel, CallerModels: callers}
+	return modelDefaultsResponse{SchemaVersion: 1, DefaultModel: cfg.DefaultModel, CallerModels: map[string]string{}}
 }
 
 func cmdModels(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -42,6 +43,8 @@ func cmdModels(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		switch args[0] {
 		case "default":
 			return cmdModelDefaults(ctx, args[1:], stdout, stderr)
+		case "account":
+			return cmdModelAccount(ctx, args[1:], stdin, stdout, stderr)
 		case "gateway":
 			return cmdModelGateway(args[1:], stdin, stdout, stderr)
 		case "-h", "--help":
@@ -131,6 +134,9 @@ func cmdModelDefaults(ctx context.Context, args []string, stdout, stderr io.Writ
 			return fail(stderr, errors.New(modelsUsage))
 		}
 	}
+	if caller != "" && (model != "" || clear) {
+		return fail(stderr, errors.New("model defaults are global; omit --caller when changing the default model"))
+	}
 	if model != "" && clear {
 		return fail(stderr, errors.New("choose a model or pass --clear"))
 	}
@@ -153,7 +159,7 @@ func cmdModelDefaults(ctx context.Context, args []string, stdout, stderr io.Writ
 		model = choice.ID
 	}
 	if model != "" || clear {
-		if err := config.SetModelDefault(config.Path(), caller, model); err != nil {
+		if err := config.SetModelDefault(config.Path(), "", model); err != nil {
 			return fail(stderr, err)
 		}
 		cfg, err = readModelSettings()
@@ -164,7 +170,7 @@ func cmdModelDefaults(ctx context.Context, args []string, stdout, stderr io.Writ
 	if jsonOut {
 		return writeTaskJSON(stdout, stderr, modelDefaultsOf(cfg))
 	}
-	fmt.Fprintln(stdout, firstNonEmpty(cfg.ModelFor(caller), "(legacy default)"))
+	fmt.Fprintln(stdout, firstNonEmpty(cfg.DefaultModel, "(legacy default)"))
 	return 0
 }
 

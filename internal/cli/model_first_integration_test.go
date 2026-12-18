@@ -34,7 +34,7 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 		}
 	}))
 	defer gateway.Close()
-	legacy := `{"default":"old","profiles":{"old":{"base_url":%q,"token":"legacy-private","model":"other-model"}}}`
+	legacy := `{"default":"old","caller_models":{"codex":"claude:other-model"},"profiles":{"old":{"base_url":%q,"token":"legacy-private","model":"other-model"}}}`
 	if err := os.WriteFile(config.Path(), []byte(fmt.Sprintf(legacy, gateway.URL+"/legacy")), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +54,7 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 				ID          string
 				LegacyAlias string `json:"legacy_alias"`
 				Available   int
+				Providers   int
 			}
 		}
 		err := json.Unmarshal([]byte(out), &catalog)
@@ -69,7 +70,7 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 			}
 		}
 		for _, model := range catalog.Models {
-			if model.ID == "claude:claude-opus-5-5" && model.Available == want {
+			if model.ID == "claude:claude-opus-5-5" && model.Available == want && model.Providers == want {
 				if model.LegacyAlias != "claude-opus-5.5" {
 					t.Fatalf("picker cannot resolve the previous Claude Opus 5.5 ID: %+v", model)
 				}
@@ -93,10 +94,30 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 		}
 		return out
 	}
+	checkAvailability(0)
+	var accountCatalog struct {
+		Models          []struct{ ID string }
+		AllowedModelIDs []string `json:"allowed_model_ids"`
+	}
+	if err := json.Unmarshal([]byte(cliOK("models", "account", "catalog", "gateway:east", "--json", "--refresh")),
+		&accountCatalog); err != nil || len(accountCatalog.Models) != 1 ||
+		accountCatalog.Models[0].ID != "claude:claude-opus-5-5" || len(accountCatalog.AllowedModelIDs) != 0 {
+		t.Fatalf("new account did not expose its unchecked catalog: %+v, %v", accountCatalog, err)
+	}
+	setTestAccountModels(t, "gateway:east", "East gateway", "claude:claude-opus-5-5")
+	setTestAccountModels(t, "gateway:west", "", "claude:claude-opus-5-5")
+	setTestAccountModels(t, "gateway:old", "", "claude:other-model")
+	checkAvailability(2)
+	setTestAccountModels(t, "gateway:east", "East gateway")
+	checkAvailability(1)
+	setTestAccountModels(t, "gateway:east", "Renamed east gateway", "claude:claude-opus-5-5")
 	checkAvailability(2)
 	cliOK("models", "default", "claude:claude-opus-5.5", "--json")
+	if code, _, _ := runCLI("models", "default", "--caller", "codex", "claude:other-model"); code == 0 {
+		t.Fatal("per-caller default update was accepted")
+	}
 	var run history.Record
-	if err := json.Unmarshal([]byte(cliOK("-json", "-d", work, "run with the model default")), &run); err != nil {
+	if err := json.Unmarshal([]byte(cliOK("--caller", "codex", "-json", "-d", work, "run with the model default")), &run); err != nil {
 		t.Fatal(err)
 	}
 	if run.RequestedModel != "claude-opus-5.5" || run.ModelRouteID != "claude:claude-opus-5-5" || run.ModelProviderID == "" {
@@ -124,7 +145,7 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 	checkAvailability(1)
 	cliOK("-json", "-d", work, "run with the account enabled again")
 	ctx := context.Background()
-	result, err := execution.RunModel(ctx, config.Path(), execution.Request{Task: "SDK model run", Directory: work})
+	result, err := execution.RunModel(ctx, config.Path(), execution.Request{Task: "SDK model run", Directory: work, Caller: "codex"})
 	if err != nil || result.ModelBinding == nil || result.ModelBinding.ProviderID != "gateway:east" || result.ModelBinding.RawModelID != "claude-opus-5.5" {
 		t.Fatalf("SDK did not select the enabled gateway: binding=%+v err=%v", result.ModelBinding, err)
 	}
@@ -142,10 +163,42 @@ func TestModelFirstGatewayLifecycleAndDefault(t *testing.T) {
 	if err != nil || resumed.ModelBinding == nil || resumed.ModelBinding.ProviderID != "gateway:east" || resumed.ModelBinding.RawModelID != "claude-opus-5.5" {
 		t.Fatalf("SDK did not continue on the original account: binding=%+v err=%v", resumed.ModelBinding, err)
 	}
+	var explicit history.Record
+	if err := json.Unmarshal([]byte(cliOK("--caller", "claude", "--model", "claude:other-model",
+		"-json", "-d", work, "use a model chosen for this task")), &explicit); err != nil {
+		t.Fatal(err)
+	}
+	if explicit.ModelRouteID != "claude:other-model" || explicit.ModelProviderID != "gateway:old" {
+		t.Fatal("explicit model selection did not override the global default")
+	}
 	cliOK("-p", "old", "-json", "-d", work, "invoke an old pinned profile")
 	payload, err = os.ReadFile(native)
 	if err != nil || !strings.Contains(string(payload), "model=other-model") {
 		t.Fatal("explicit legacy Profile no longer overrides the model default")
+	}
+}
+
+func setTestAccountModels(t *testing.T, id, displayName string, models ...string) {
+	t.Helper()
+	if models == nil {
+		models = []string{}
+	}
+	payload, err := json.Marshal(map[string]any{
+		"id": id, "display_name": displayName, "allowed_model_ids": models,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := runProfileCLI([]string{"models", "account", "save", "--json"}, string(payload))
+	var saved struct {
+		ID          string `json:"id"`
+		DisplayName string `json:"display_name"`
+	}
+	if err := json.Unmarshal([]byte(out), &saved); code != 0 || err != nil {
+		t.Fatalf("save account %q: status=%d decode=%v stderr=%s", id, code, err, stderr)
+	}
+	if saved.ID != id || saved.DisplayName != displayName {
+		t.Fatalf("setting the account display name changed the session identity: %+v", saved)
 	}
 }
 
@@ -164,6 +217,7 @@ func TestModelFirstRetryKeepsModelAndEventEnvelope(t *testing.T) {
 		if code, _, errText := runProfileCLI([]string{"models", "gateway", "save", "--json"}, request); code != 0 {
 			t.Fatalf("could not register mock gateway: %s", errText)
 		}
+		setTestAccountModels(t, "gateway:"+name, "", "claude:same-model")
 	}
 	script := `#!/bin/sh
 cat >/dev/null
@@ -254,12 +308,19 @@ func TestSDKPinsModelProviderWithoutFallback(t *testing.T) {
 		}
 	}
 	configure(false)
+	setTestAccountModels(t, "gateway:east", "", "claude:same-model")
+	setTestAccountModels(t, "gateway:west", "West gateway", "claude:same-model")
 	req := execution.Request{Task: "isolated SDK task", Directory: work, Model: "claude:same-model",
 		ToolsDisabled: true, Native: &execution.NativeControls{CallerContext: true, Extraction: true}}
 	pairs, err := execution.ListModelProviders(t.Context(), config.Path(), req, false)
 	raw, _ := json.Marshal(pairs)
 	if err != nil || len(pairs) != 2 || strings.Contains(string(raw), "test-secret") || strings.Contains(string(raw), gateway.URL) {
 		t.Fatalf("unexpected redacted catalog: pair count %d, error %v", len(pairs), err)
+	}
+	for _, pair := range pairs {
+		if pair.ProviderID == "gateway:west" && pair.ProviderName != "West gateway" {
+			t.Fatalf("SDK did not report the edited provider display name: %+v", pair)
+		}
 	}
 	req.ProviderID = "gateway:west"
 	res, err := execution.RunModel(t.Context(), config.Path(), req)
@@ -279,6 +340,11 @@ func TestSDKPinsModelProviderWithoutFallback(t *testing.T) {
 		t.Fatal("continuation accepted a conflicting provider")
 	}
 	req.ModelBinding = nil
+	setTestAccountModels(t, "gateway:east", "")
+	if _, err := execution.RunModel(t.Context(), config.Path(), req); !errors.Is(err, execution.ErrModelProviderUnavailable) {
+		t.Fatalf("provider with the selected model unchecked: %v", err)
+	}
+	setTestAccountModels(t, "gateway:east", "", "claude:same-model")
 	configure(true)
 	if _, err := execution.RunModel(t.Context(), config.Path(), req); !errors.Is(err, execution.ErrModelProviderUnavailable) {
 		t.Fatalf("disabled provider: %v", err)

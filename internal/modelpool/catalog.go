@@ -3,6 +3,7 @@ package modelpool
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -46,6 +47,7 @@ func DiscoverForProvider(ctx context.Context, path string, cfg *config.Config, d
 		providers = slices.DeleteFunc(providers, func(p Provider) bool { return p.ID != providerID })
 	}
 	results := make([][]worker.ModelChoice, len(providers))
+	selections := make([]AccountSettings, len(providers))
 	discovery, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -59,23 +61,45 @@ func DiscoverForProvider(ctx context.Context, path string, cfg *config.Config, d
 				defer func() { <-semaphore }()
 			case <-discovery.Done():
 			}
-			results[index] = discoverProvider(discovery, path, dir, &providers[index], refresh)
+			p := &providers[index]
+			settings, err := loadOrSeedAccountSettings(path, *p)
+			if err != nil {
+				p.Status, p.Reason = StatusUnavailable, "could not read model settings for this account"
+				return
+			}
+			p.DisplayName = settings.displayName(*p)
+			selections[index] = settings
+			if !p.Disabled {
+				results[index] = discoverProvider(discovery, path, dir, p, refresh)
+			}
 		}()
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return Catalog{}, err
 	}
-	catalog := Catalog{SchemaVersion: SchemaVersion, Models: []Model{}, Providers: providers, offers: make(map[string][]Offer)}
+	catalog := Catalog{SchemaVersion: SchemaVersion, Models: []Model{}, Providers: providers,
+		offers: make(map[string][]Offer), selected: make(map[string]bool)}
+	if cfg != nil && cfg.DefaultModel != "" {
+		catalog.selected[cfg.DefaultModel] = true
+	}
 	if catalog.Providers == nil {
 		catalog.Providers = []Provider{}
 	}
 	models := make(map[string]Model)
 	now := time.Now()
 	for index, provider := range providers {
+		allowed := make(map[string]bool, len(selections[index].AllowedModelIDs))
+		for _, modelID := range selections[index].AllowedModelIDs {
+			allowed[modelID] = true
+			catalog.selected[modelID] = true
+		}
 		balance := quota.ModelsForProfile(provider.Profile, now)
 		for _, choice := range dedupeClaudeGatewayChoices(provider, results[index]) {
 			id, name := modelIdentity(provider, choice)
+			if !allowed[id] {
+				continue
+			}
 			model, exists := models[id]
 			if !exists {
 				model = Model{ID: id, Name: name, RawModelID: catalogRawID(provider, choice.ID), Backend: provider.Backend}
@@ -120,7 +144,11 @@ func modelIdentity(p Provider, choice worker.ModelChoice) (string, string) {
 	digest := sha256.Sum256([]byte(p.ID))
 	suffix := fmt.Sprintf("@%x", digest[:8])
 	id = id[:min(len(id), config.MaxModelIDBytes-len(suffix))]
-	return id + suffix, choice.Name + " · " + p.Name
+	label := p.DisplayName
+	if label == "" {
+		label = p.Name
+	}
+	return id + suffix, choice.Name + " · " + label
 }
 
 // Gateways publish the three Claude 5.5 models either with the dotted version
@@ -235,6 +263,9 @@ func (c Catalog) Model(id string) (Model, error) {
 func (c Catalog) Offers(id string) ([]Offer, error) {
 	model, err := c.Model(id)
 	if err != nil {
+		if errors.Is(err, ErrUnknownModel) && c.hasSelectedModel(id) {
+			return nil, fmt.Errorf("%w: %q", ErrModelUnavailable, id)
+		}
 		return nil, err
 	}
 	offers := c.offers[model.ID]
@@ -242,6 +273,21 @@ func (c Catalog) Offers(id string) ([]Offer, error) {
 		return nil, fmt.Errorf("%w: %q", ErrModelUnavailable, model.ID)
 	}
 	return slices.Clone(offers), nil
+}
+
+func (c Catalog) hasSelectedModel(id string) bool {
+	if c.selected[id] {
+		return true
+	}
+	if canonical, ok := savedClaudeAlias(id); ok && c.selected[canonical] {
+		return true
+	}
+	for selected := range c.selected {
+		if _, raw, ok := strings.Cut(selected, ":"); ok && raw == id {
+			return true
+		}
+	}
+	return false
 }
 
 func discoverProvider(ctx context.Context, path, dir string, p *Provider, refresh bool) []worker.ModelChoice {

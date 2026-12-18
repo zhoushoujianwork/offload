@@ -34,7 +34,10 @@ final class AppState {
         accounts.onDidChangeAccounts = { [weak profiles] in
             guard let profiles else { return }
             profiles.refresh()
-            if profiles.modelCatalog.hasLoaded { profiles.modelCatalog.start(refresh: true) }
+            if profiles.modelCatalog.hasLoaded || profiles.modelCatalog.isLoading {
+                profiles.modelCatalog.cancel()
+                profiles.modelCatalog.start(refresh: true)
+            }
         }
         // Profile checks are real model calls: none start while Offload is off, and a running batch stops at once.
         profiles.checksBlocked = { [offloadSwitch] in offloadSwitch.isOff }

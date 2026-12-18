@@ -163,6 +163,7 @@ func TestSettingsSelectsAModelFromCatalog(t *testing.T) {
 	}))
 	defer gateway.Close()
 	writeSettingsConfig(t, fmt.Sprintf(`{"default":"old","profiles":{"old":{"base_url":%q,"model":"legacy","token":"local-fixture"}}}`, gateway.URL))
+	setTestAccountModels(t, "gateway:old", "", "claude:model-from-catalog")
 	f := &fakePrompt{steps: []step{choose(0), choose(0), choose(2)}}
 	var stdout, stderr bytes.Buffer
 	if code := runSettings(f, &stdout, &stderr); code != 0 || stderr.Len() != 0 {

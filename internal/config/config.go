@@ -60,10 +60,9 @@ type Config struct {
 	CallerCodexFallback map[string]bool     `json:"caller_codex_fallback,omitempty"`
 	CallerFallbacks     map[string][]string `json:"caller_fallbacks,omitempty"`
 	CallerDefaults      map[string]string   `json:"caller_defaults,omitempty"`
-	// DefaultModel and CallerModels select an opaque model id for new runs, independent of the
-	// profile mappings above, which stay readable until a model is chosen. CallerModels keys are
-	// canonical caller IDs. See ModelFor.
-	DefaultModel string            `json:"default_model,omitempty"`
+	// DefaultModel selects the model for new model-routed runs.
+	DefaultModel string `json:"default_model,omitempty"`
+	// CallerModels is retained for configurations shared with older versions.
 	CallerModels map[string]string `json:"caller_models,omitempty"`
 }
 

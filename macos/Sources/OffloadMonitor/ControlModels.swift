@@ -269,6 +269,24 @@ final class ProfilesModel: ObservableObject {
         return try JSONDecoder().decode(ModelDefaults.self, from: data)
     }
 
+    func accountModelCatalog(_ id: String, refresh: Bool) async throws -> AccountModelCatalog {
+        guard let cli else { throw CLIError.unavailable }
+        var args = ["models", "account", "catalog", id, "--json"]
+        if refresh { args.append("--refresh") }
+        let data = try await cli.run(args, commandTimeout: 25)
+        return try JSONDecoder().decode(AccountModelCatalog.self, from: data)
+    }
+
+    func saveAccountModelSelection(_ selection: AccountModelSelection) async throws {
+        guard let cli else { throw CLIError.unavailable }
+        let payload = try JSONEncoder().encode(selection)
+        _ = try await cli.run(["models", "account", "save", "--json"], stdin: payload, commandTimeout: 25)
+        if !checksPaused {
+            modelCatalog.cancel()
+            modelCatalog.start()
+        }
+    }
+
     func changeGateway(_ args: [String], stdin: Data? = nil, secrets: [String] = []) async -> Bool {
         guard let cli, !busy else { return false }
         busy = true
@@ -278,7 +296,10 @@ final class ProfilesModel: ObservableObject {
             _ = try await cli.run(["models", "gateway"] + args + ["--json"], stdin: stdin, secrets: secrets)
             let refreshed = await fetch(cli)
             if !refreshed { actionError = "已保存，账号列表暂未刷新。" }
-            if !checksPaused { modelCatalog.start(refresh: true) }
+            if !checksPaused {
+                modelCatalog.cancel()
+                modelCatalog.start(refresh: true)
+            }
             return true
         } catch {
             actionError = message(error)

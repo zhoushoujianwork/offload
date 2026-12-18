@@ -69,8 +69,12 @@ func ListModelProviders(ctx context.Context, path string, req Request, refresh b
 		}
 		for _, offer := range eligible {
 			p := offer.Provider
+			name := p.DisplayName
+			if name == "" {
+				name = p.Name
+			}
 			pairs = append(pairs, ModelProvider{ModelID: model.ID, ModelName: model.Name,
-				ProviderID: p.ID, ProviderName: p.Name, Backend: p.Backend})
+				ProviderID: p.ID, ProviderName: name, Backend: p.Backend})
 		}
 	}
 	return pairs, nil
@@ -87,7 +91,7 @@ type ModelBinding struct {
 	NativeSessionID string `json:"native_session_id"`
 }
 
-// RunModel selects an account for Request.Model or the persisted caller/global
+// RunModel selects an account for Request.Model or the global default
 // model. Each attempt owns its native process and events. CallerRunID is stable
 // across attempted accounts. Resume is pinned and never enters the account pool.
 func RunModel(ctx context.Context, path string, req Request) (Result, error) {
@@ -116,7 +120,7 @@ func RunModel(ctx context.Context, path string, req Request) (Result, error) {
 	}
 	model := req.Model
 	if model == "" {
-		model = cfg.ModelFor(req.Caller)
+		model = cfg.DefaultModel
 	}
 	if model == "" {
 		return modelSetupError(errors.New("select a model or configure a model default"))
@@ -188,7 +192,8 @@ func runModelOffers(ctx context.Context, path string, req Request, offers []mode
 			return modelSetupError(err)
 		}
 		p, found := findModelProvider(cfg, offer.Provider.ID)
-		if !found || !p.Profile.Available() || p.Kind == modelpool.KindGateway && !p.Profile.SameGatewayAccount(offer.Provider.Profile) {
+		if !found || !p.Profile.Available() || !modelpool.IsModelAllowed(path, p.ID, offer.ModelID) ||
+			p.Kind == modelpool.KindGateway && !p.Profile.SameGatewayAccount(offer.Provider.Profile) {
 			continue
 		}
 		offer.Provider = p

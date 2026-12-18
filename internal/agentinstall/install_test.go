@@ -428,7 +428,7 @@ func TestModelFirstGuidanceAcrossModesAndEmbeddedSkill(t *testing.T) {
 		doc = strings.ReplaceAll(doc, "`", "")
 		for _, want := range []string{
 			"offload models default --caller <caller> --json", "default_model", "caller_models", "offload models --json",
-			"--caller is required", "no -p, --prefer or -m", "automatic", "explicit user request", "authorized", "exact ID", "never a guess",
+			"global default_model", "no -p, --prefer or -m", "automatic", "explicit user request", "authorized", "exact ID", "never a guess",
 			"unless the user named that profile", "older pinned override", "no models command", "OFFLOAD_PROFILE",
 			"bound to their original backend and account", "never -p, -m or --prefer", "instead of switching model or profile",
 			"scheduled task has no --caller", "inherits the global model",

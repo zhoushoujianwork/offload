@@ -67,17 +67,10 @@ func shortKey(s string) string {
 	return s
 }
 
-// ModelFor returns the model id a new run uses for caller: the caller's own mapping first, then the
-// global default_model, and "" when neither is set. An empty caller or the synthetic "unspecified"
-// never matches a mapping, so untagged runs get the global default. The id is returned as stored.
-func (c *Config) ModelFor(caller string) string {
+// ModelFor returns the global default. The caller argument is retained for existing Go callers.
+func (c *Config) ModelFor(_ string) string {
 	if c == nil {
 		return ""
-	}
-	if caller != "" && caller != history.CallerUnspecified {
-		if m := c.CallerModels[caller]; m != "" {
-			return m
-		}
 	}
 	return c.DefaultModel
 }
