@@ -22,10 +22,11 @@ const MaxAccountSettingsBytes = 1 << 20
 var errAccountSettings = errors.New("could not read or save account model settings")
 
 type AccountModels struct {
-	ID     string         `json:"id"`
-	Name   string         `json:"name"`
-	Status string         `json:"status"`
-	Models []AccountModel `json:"models"`
+	ID               string         `json:"id"`
+	Name             string         `json:"name"`
+	Status           string         `json:"status"`
+	Models           []AccountModel `json:"models"`
+	MaxAllowedModels int            `json:"max_allowed_models"`
 	AccountSettings
 }
 
@@ -33,6 +34,10 @@ type AccountModel struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	RawModelID string `json:"raw_model_id"`
+	// ReleasedAt (Unix seconds) and IsDefault are optional catalog metadata,
+	// omitted when the account's catalog does not state them.
+	ReleasedAt int64 `json:"released_at,omitempty"`
+	IsDefault  bool  `json:"is_default,omitempty"`
 }
 
 type AccountSettings struct {
@@ -138,7 +143,8 @@ func accountModelChoices(p Provider, choices []worker.ModelChoice) []AccountMode
 	result := make([]AccountModel, 0, len(choices))
 	for _, choice := range dedupeClaudeGatewayChoices(p, choices) {
 		id, name := modelIdentity(p, choice)
-		result = append(result, AccountModel{ID: id, Name: name, RawModelID: choice.ID})
+		result = append(result, AccountModel{ID: id, Name: name, RawModelID: choice.ID,
+			ReleasedAt: max(choice.ReleasedAt, 0), IsDefault: choice.IsDefault})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result
@@ -163,7 +169,10 @@ func inspectAccountModels(ctx context.Context, path string, p Provider, dir stri
 	if err := ctx.Err(); err != nil {
 		return AccountModels{}, err
 	}
-	return AccountModels{ID: p.ID, Name: p.Name, Status: p.Status, Models: models, AccountSettings: settings}, nil
+	return AccountModels{
+		ID: p.ID, Name: p.Name, Status: p.Status, Models: models,
+		MaxAllowedModels: maxChoices, AccountSettings: settings,
+	}, nil
 }
 
 func accountProvider(cfg *config.Config, id string) (Provider, error) {
