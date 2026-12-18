@@ -12,14 +12,25 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/zhoushoujianwork/offload/internal/config"
 	"github.com/zhoushoujianwork/offload/internal/proc"
 )
 
+// ModelChoice is one model a backend or gateway offers. ReleasedAt and
+// IsDefault are optional catalog metadata and are left out of the JSON when
+// unknown, so catalogs written before they existed stay valid both ways.
 type ModelChoice struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// ReleasedAt is Unix seconds. Only an Anthropic-compatible /v1/models
+	// created_at supplies it; no other backend infers a release date.
+	ReleasedAt int64 `json:"released_at,omitempty"`
+	// IsDefault is set only when the backend's own catalog names the model as
+	// its default: Codex isDefault, the Antigravity current model option, or
+	// the "default" value of the Claude Code model list. Gateways never set it.
+	IsDefault bool `json:"is_default,omitempty"`
 }
 
 // DiscoverModels asks the profile's harness or gateway for model choices without submitting a prompt.
@@ -146,12 +157,15 @@ func agyModels(p *agyACP, dir string) ([]ModelChoice, string, error) {
 			continue
 		}
 		var models []ModelChoice
+		add := func(value, name string) {
+			models = append(models, ModelChoice{ID: value, Name: name, IsDefault: value != "" && value == option.CurrentValue})
+		}
 		for _, choice := range option.Options {
 			if choice.Value != "" {
-				models = append(models, ModelChoice{choice.Value, choice.Name})
+				add(choice.Value, choice.Name)
 			}
 			for _, item := range choice.Options {
-				models = append(models, ModelChoice{item.Value, item.Name})
+				add(item.Value, item.Name)
 			}
 		}
 		return models, option.CurrentValue, nil
@@ -185,7 +199,7 @@ func codexModels(p *appServerParser) ([]ModelChoice, string, error) {
 			return nil, "", err
 		}
 		for _, item := range page.Data {
-			models = append(models, ModelChoice{item.Model, item.DisplayName})
+			models = append(models, ModelChoice{ID: item.Model, Name: item.DisplayName, IsDefault: item.IsDefault && item.Model != ""})
 			if item.IsDefault {
 				current = item.Model
 			}
@@ -224,7 +238,8 @@ func claudeModels(stdin io.Writer, scan *bufio.Scanner) ([]ModelChoice, error) {
 		}
 		var models []ModelChoice
 		for _, item := range frame.Response.Response.Models {
-			models = append(models, ModelChoice{item.Value, item.DisplayName})
+			// Claude Code names its own default with the literal value "default".
+			models = append(models, ModelChoice{ID: item.Value, Name: item.DisplayName, IsDefault: item.Value == "default"})
 		}
 		return models, nil
 	}
@@ -260,6 +275,8 @@ func gatewayModels(ctx context.Context, p config.Profile) ([]ModelChoice, error)
 			Data []struct {
 				ID          string
 				DisplayName string `json:"display_name"`
+				// Any JSON type is accepted so one odd value cannot hide the catalog.
+				CreatedAt json.RawMessage `json:"created_at"`
 			}
 			HasMore bool   `json:"has_more"`
 			LastID  string `json:"last_id"`
@@ -273,7 +290,7 @@ func gatewayModels(ctx context.Context, p config.Profile) ([]ModelChoice, error)
 			return nil, errors.New("profile gateway returned an invalid model catalog")
 		}
 		for _, item := range page.Data {
-			models = append(models, ModelChoice{item.ID, item.DisplayName})
+			models = append(models, ModelChoice{ID: item.ID, Name: item.DisplayName, ReleasedAt: gatewayReleasedAt(item.CreatedAt)})
 		}
 		if !page.HasMore {
 			return models, nil
@@ -286,4 +303,18 @@ func gatewayModels(ctx context.Context, p config.Profile) ([]ModelChoice, error)
 		u.RawQuery = query.Encode()
 	}
 	return nil, errors.New("profile gateway model catalog exceeded pagination limit")
+}
+
+// gatewayReleasedAt converts an RFC 3339 created_at string to Unix seconds.
+// Missing, non-string, malformed and epoch (or earlier) values mean unknown.
+func gatewayReleasedAt(raw json.RawMessage) int64 {
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return 0
+	}
+	at, err := time.Parse(time.RFC3339, value)
+	if err != nil || at.Unix() <= 0 {
+		return 0
+	}
+	return at.Unix()
 }
