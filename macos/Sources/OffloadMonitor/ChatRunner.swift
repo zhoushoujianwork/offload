@@ -18,6 +18,7 @@ struct RunResult: Decodable, Equatable {
     var result: String?
     var error: String?
     var salvaged: Bool?
+    var modelProviderId: String? = nil
 
     static func decode(_ data: Data) -> RunResult? {
         let d = JSONDecoder()
@@ -50,6 +51,9 @@ struct ChatTarget: Equatable {
     var session: String?
     /// Profile for a new conversation. Resumed conversations keep their original profile.
     var profile: String?
+    /// Provider-qualified catalog model ID for a new conversation. When set it replaces `profile`: the CLI routes by
+    /// model, so no `-p` is sent. Ignored when resuming, because a session stays on its original backend and account.
+    var model: String? = nil
     var dir: String
     var allowWrites: Bool
 }
@@ -64,7 +68,10 @@ enum ChatCommand {
     static func arguments(_ t: ChatTarget) -> [String] {
         var a: [String] = []
         if let s = t.session, !s.isEmpty {
+            // Resume only: the CLI restores the original backend, account and model from the session history.
             a += ["-r", s]
+        } else if let m = t.model, !m.isEmpty {
+            a += ["-m", m]
         } else if let p = t.profile, !p.isEmpty {
             a += ["-p", p]
         }

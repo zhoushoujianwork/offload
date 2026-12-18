@@ -22,6 +22,8 @@ import (
 	"github.com/zhoushoujianwork/offload/internal/config"
 	"github.com/zhoushoujianwork/offload/internal/history"
 	"github.com/zhoushoujianwork/offload/internal/live"
+	"github.com/zhoushoujianwork/offload/internal/modelpool"
+	"github.com/zhoushoujianwork/offload/internal/modelroute"
 	"github.com/zhoushoujianwork/offload/internal/quota"
 	"github.com/zhoushoujianwork/offload/internal/runcontrol"
 	"github.com/zhoushoujianwork/offload/internal/runevents"
@@ -36,7 +38,9 @@ import (
 const usage = `offload — hand a task to Claude Code or Codex; print only its final report.
 
 usage:
-  offload [flags] "task"        run a task (task may also come on stdin; -m, -effort, -fast override the profile for this run)
+  offload [flags] "task"        run a task (task may also come on stdin; --model selects a model)
+  offload models [--json] [--refresh]   list models and supporting accounts
+  offload models default [--caller CALLER] [MODEL|--clear] [--json]
   offload accounts list|sync --json   list accounts or refresh native sign-in status
   offload accounts delete <backend> <name> --profiles-json '["profile"]'
   offload accounts login|check|enable|disable <codex|claude|agy> <name>
@@ -140,6 +144,8 @@ func Run(version string, args []string, stdin io.Reader, stdout, stderr io.Write
 			return cmdAccounts(args[1:], stdin, stdout, stderr)
 		case "profiles":
 			return cmdProfilesArgs(args[1:], stdout, stderr)
+		case "models":
+			return cmdModels(args[1:], stdin, stdout, stderr)
 		case "profile":
 			return cmdProfile(args[1:], stdin, stdout, stderr)
 		case "default":
@@ -212,7 +218,9 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	fs.Usage = func() { fmt.Fprint(stderr, usage); fs.PrintDefaults() }
 	prefer := fs.String("prefer", "", "start with this caller candidate, retaining quota fallback")
 	profile := fs.String("p", "", "profile name or alias (default: $OFFLOAD_PROFILE, then the --caller default, then config default)")
-	model := fs.String("m", "", "override the profile's model")
+	model := fs.String("m", "", "select a catalog ID, or override the model of a legacy profile")
+	fs.StringVar(model, "model", "", "select a catalog ID or an unambiguous raw model from the account pool")
+	legacyModelOverride := fs.Bool("legacy-model-override", false, "preserve the profile-model override for an existing scheduled task")
 	effort := fs.String("effort", "", "override the profile's reasoning effort for this run")
 	fast := fs.Bool("fast", false, "for this run: -fast uses the priority (fast) service tier, -fast=false the default tier; Codex profiles only")
 	write := fs.Bool("w", false, "authorize file changes for this task (default: told to stay read-only); also permits individual Antigravity edit requests")
@@ -260,7 +268,7 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	}
 	eventsStarted := false
 	finish := func() int {
-		rec.ProfileSwitches = route.switches
+		rec.ProfileSwitches = append(slices.Clone(route.switches), rec.ProfileSwitches...)
 		if events != nil {
 			var err error
 			if !eventsStarted {
@@ -297,7 +305,7 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		rec.Session, rec.ThreadStart = "", ""
 		code := 2
 		rec.ErrorKind = worker.ErrorKind(err)
-		if errors.Is(err, errExhausted) {
+		if errors.Is(err, errExhausted) || errors.Is(err, modelroute.ErrExhausted) {
 			rec.ErrorKind = "quota_exhausted"
 			code = 1
 		}
@@ -376,16 +384,73 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 	pinnedCodexHome := ""
 	selected := *profile
 	resumedProfile := ""
-	// Resumes retain their original profile even after the default changes.
-	if selected == "" && *resume != "" {
-		rs, readErr := history.Read(logPath)
+	var modelDispatch *cliModelDispatch
+	var boundModel *modelpool.Offer
+	var modelPrevious *history.Record
+	if *resume != "" {
+		records, readErr := history.Read(logPath)
 		if readErr != nil {
 			return failRun(readErr)
 		}
-		if hit := history.BySession(rs, *resume); len(hit) > 0 {
-			selected = hit[len(hit)-1].Profile
-			resumedProfile = selected
+		if hits := history.BySession(records, *resume); len(hits) > 0 {
+			modelPrevious = &hits[len(hits)-1]
 		}
+		if parent != nil {
+			modelPrevious = parent
+		}
+	}
+	if modelPrevious != nil && modelPrevious.ModelProviderID != "" {
+		raw := firstNonEmpty(modelPrevious.RequestedModel, modelPrevious.Model)
+		if *model != "" && *model != raw && *model != modelPrevious.ModelRouteID ||
+			*profile != "" && *profile != modelPrevious.Profile {
+			return failRun(errors.New("a model-routed continuation must use its original account and model"))
+		}
+		offer, err := pinnedCLIModel(cfg, modelPrevious.ModelProviderID, modelPrevious.ModelRouteID,
+			modelPrevious.Backend, raw, modelPrevious.RoutedProfileFingerprint)
+		if err != nil {
+			return failRun(err)
+		}
+		boundModel = &offer
+		selected, _ = routedProfile(offer)
+		*model = raw
+		pinnedCodexHome = modelPrevious.CodexHome
+	}
+	configuredModel := cfg.ModelFor(caller.value)
+	var catalogFlag bool
+	fs.Visit(func(f *flag.Flag) { catalogFlag = catalogFlag || f.Name == "model" })
+	modelSelection := catalogFlag || strings.Contains(*model, ":") || configuredModel != ""
+	if modelSelection && *resume == "" && parent == nil && selected == "" && *prefer == "" && !*legacyModelOverride &&
+		(os.Getenv("OFFLOAD_PROFILE") == "" || catalogFlag || strings.Contains(*model, ":")) {
+		requested := firstNonEmpty(*model, configuredModel)
+		if requested != "" {
+			if err := config.ValidateModelID(requested); err != nil {
+				return failRun(err)
+			}
+			workDir, err := resolveDir(*dir, "", logPath)
+			if err != nil {
+				return failRun(err)
+			}
+			var fastSet bool
+			fs.Visit(func(f *flag.Flag) { fastSet = fastSet || f.Name == "fast" })
+			need := modelroute.Requirements{
+				ToolRestrictions: *onUnsupportedTools != worker.UnsupportedToolsIgnore && (*toolsDisabled || *allowedTools != "" || *disallowedTools != ""),
+				CodexSandbox:     fastSet || *codexSandbox != "",
+			}
+			lookup, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			modelDispatch, err = planModelDispatch(lookup, cfg, workDir, requested, started.Add(*timeout), need)
+			if err != nil {
+				return failRun(err)
+			}
+			boundModel = &modelDispatch.offers[0]
+			selected, _ = routedProfile(*boundModel)
+			*model = boundModel.RawModelID
+		}
+	}
+	// Resumes retain their original profile even after the default changes.
+	if selected == "" && modelPrevious != nil {
+		selected = modelPrevious.Profile
+		resumedProfile = selected
 	}
 	// Precedence for a new run: -p, then the profile a resume or thread is bound to (both set
 	// selected above), then OFFLOAD_PROFILE, then the default mapped to an explicit --caller, then
@@ -432,7 +497,13 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 			route.switches = append(route.switches, history.ProfileSwitch{From: cfg.Default, To: selected, Reason: "profile unavailable"})
 		}
 	}
-	name, prof, err := cfg.ResolveForRun(selected)
+	var name string
+	var prof config.Profile
+	if boundModel != nil {
+		name, prof = routedProfile(*boundModel)
+	} else {
+		name, prof, err = cfg.ResolveForRun(selected)
+	}
 	if err != nil && callerMapped != "" {
 		err = fmt.Errorf("default profile for --caller %s: %w", callerMapped, err)
 	}
@@ -442,7 +513,7 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 			err = fmt.Errorf("unknown profile %q; available: %s", resumedProfile, cfg.ProfileChoices())
 		}
 	}
-	if err == nil && *resume != "" {
+	if err == nil && *resume != "" && boundModel == nil {
 		rs, readErr := history.Read(logPath)
 		if readErr != nil {
 			return failRun(readErr)
@@ -484,9 +555,11 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		return failRun(err)
 	}
 	var fastPassed bool
+	var effortPassed bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "effort":
+			effortPassed = true
 			prof.ReasoningEffort = *effort
 		case "fast":
 			fastPassed = true
@@ -593,6 +666,10 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		}
 	}()
 	info := runcontrol.Info{RunID: o.RunID, Caller: o.Caller, CallerRunID: o.CallerRunID, Profile: o.ProfileName, Backend: o.Profile.BackendName(), Model: o.Model, Directory: o.Dir, CLIResume: true, ProfileFingerprint: execution.ProfileFingerprint(publicExecutionConfig(o))}
+	if boundModel != nil {
+		info.ModelRouteID, info.ModelProviderID = boundModel.ModelID, boundModel.Provider.ID
+		info.ProfileFingerprint = routedFingerprint(*boundModel)
+	}
 	if parent != nil {
 		if source, err := runcontrol.Read(parent.RunID); err == nil && source.Phase == "done" && source.ResumedBy == "" {
 			info.ResumedFrom = parent.RunID
@@ -608,8 +685,16 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		}
 	}()
 	profileAlias, transcriptState := rec.ProfileAlias, rec.Transcript
-	rec = runExecution(ctx, o)
-	if th != nil && th.start == "resumed" && rec.Status != "ok" && thread.SessionMissing(rec.Backend, rec.Error+"\n"+rec.Result) {
+	if modelDispatch != nil {
+		rec, o = modelDispatch.run(ctx, o, registration, stderr, effortPassed, fastPassed)
+		name, prof = o.ProfileName, o.Profile
+	} else {
+		rec = runExecution(ctx, o)
+		if boundModel != nil {
+			rec.ModelRouteID, rec.ModelProviderID, rec.RoutedProfileFingerprint = info.ModelRouteID, info.ModelProviderID, info.ProfileFingerprint
+		}
+	}
+	if boundModel == nil && th != nil && th.start == "resumed" && rec.Status != "ok" && thread.SessionMissing(rec.Backend, rec.Error+"\n"+rec.Result) {
 		fmt.Fprintf(stderr, "[offload] thread %s: saved session %s no longer exists; starting a new session without the earlier conversation\n", th.key, th.session)
 		th.start, o.Resume = "fallback", ""
 		rec = runExecution(ctx, o)
@@ -629,7 +714,10 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		}
 	}
 	if rec.Status != "ok" && !authLost && !rolledBack {
-		recordRunFailure(config.Path(), rec.Profile, rec.ErrorKind, rec.Error+"\n"+rec.Result)
+		_, category := config.ClassifyFailure(rec.ErrorKind, rec.Error+"\n"+rec.Result)
+		if boundModel == nil || category != "model not available" {
+			recordRunFailure(config.Path(), rec.Profile, rec.ErrorKind, rec.Error+"\n"+rec.Result)
+		}
 	} else if rec.Status == "ok" {
 		recordRunSuccess(config.Path(), o, time.Now())
 	}

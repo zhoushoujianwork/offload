@@ -39,6 +39,11 @@ type Profile struct {
 	// Preferred over Token so secrets stay out of the config file.
 	TokenCmd string `json:"token_cmd,omitempty"`
 	Token    string `json:"token,omitempty"`
+	// GatewayAccount marks a Claude gateway record that registers only the account (base_url plus
+	// credential) and selects no execution model. It is persisted only with an empty model, is never
+	// a legacy default or `-p` target, and runs only through a runtime copy that carries a requested
+	// model (see ResolveForRunModel).
+	GatewayAccount bool `json:"gateway_account,omitempty"`
 }
 
 type Config struct {
@@ -55,6 +60,11 @@ type Config struct {
 	CallerCodexFallback map[string]bool     `json:"caller_codex_fallback,omitempty"`
 	CallerFallbacks     map[string][]string `json:"caller_fallbacks,omitempty"`
 	CallerDefaults      map[string]string   `json:"caller_defaults,omitempty"`
+	// DefaultModel and CallerModels select an opaque model id for new runs, independent of the
+	// profile mappings above, which stay readable until a model is chosen. CallerModels keys are
+	// canonical caller IDs. See ModelFor.
+	DefaultModel string            `json:"default_model,omitempty"`
+	CallerModels map[string]string `json:"caller_models,omitempty"`
 }
 
 // Gateway kinds accepted in Profile.Endpoint.
@@ -120,6 +130,12 @@ func Load(path string) (*Config, error) {
 	if err := c.ValidateCallerDefaults(); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	if err := c.ValidateModelDefaults(); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := c.ValidateGatewayAccounts(); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
 	return &c, nil
 }
 
@@ -158,7 +174,12 @@ func (c *Config) resolveNamed(name string) (string, Profile, error) {
 	if err := p.ValidateAuthMode(); err != nil {
 		return name, p, fmt.Errorf("profile %q: %w", name, err)
 	}
-	if p.BackendName() == "claude" && !p.UsesNativeAuth() && (p.BaseURL == "" || p.Model == "") {
+	if p.GatewayAccount {
+		// An account-only record resolves for administration. ResolveForRun refuses it for a run.
+		if err := p.ValidateGatewayAccount(); err != nil {
+			return name, p, fmt.Errorf("profile %q: %w", name, err)
+		}
+	} else if p.BackendName() == "claude" && !p.UsesNativeAuth() && (p.BaseURL == "" || p.Model == "") {
 		return name, p, fmt.Errorf("profile %q needs base_url and model", name)
 	}
 	if err := p.ValidateCodexSettings(); err != nil {
@@ -244,6 +265,9 @@ func SetDefault(path, name string) error {
 	resolved, profile, err := c.Resolve(name)
 	if err != nil {
 		return err
+	}
+	if profile.IsAccountOnly() {
+		return errSelectModel(resolved) // a legacy default must name a profile that runs
 	}
 	if err := profile.CheckEnabled(resolved); err != nil {
 		return err

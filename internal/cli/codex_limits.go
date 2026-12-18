@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/zhoushoujianwork/offload/internal/config"
 	"github.com/zhoushoujianwork/offload/internal/quota"
 	"github.com/zhoushoujianwork/offload/internal/worker"
 	"os"
@@ -53,21 +52,10 @@ func checkCodex(ctx context.Context, name, home string) error {
 	return nil
 }
 func codexQuota(name string) *quota.Info {
-	home, err := config.AccountHome("codex", name, false)
-	if err != nil {
+	q, ok := quota.CodexCachedFor(name, time.Now())
+	if !ok {
 		return nil
 	}
-	path := filepath.Join(home, ".offload-quota.json")
-	st, err := os.Lstat(path)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > 16384 {
-		return nil
-	}
-	var s quota.Snapshot
-	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &s) != nil {
-		return nil
-	}
-	q := s.For("codex", time.Now())
 	return &q
 }
 

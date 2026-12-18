@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case offload = "Offload", profiles = "Profiles", accounts = "账号管理", skills = "Agent skills", app = "App"
+    case offload = "Offload", profiles = "模型", accounts = "账号管理", skills = "Agent skills", app = "App"
     var id: String { rawValue }
 
     /// Shorter segment label for the inline header, which shares its row with the back button.
@@ -56,6 +56,7 @@ struct SettingsView: View {
     @ObservedObject var offloadSwitch: OffloadSwitchModel
     @ObservedObject var monitor: MonitorModel
     @ObservedObject var navigator: SettingsNavigator
+    @State private var legacyProfiles = false
     private var tab: SettingsTab { navigator.tab }
     /// Set when Settings is shown inline (status item panel): adds a back button to the tab row.
     var onBack: (() -> Void)?
@@ -95,22 +96,34 @@ struct SettingsView: View {
                                 else { OffloadSettingsView(model: offloadSwitch, monitor: monitor) }
                             }
                         }
-                    case .profiles: Color.clear
-                    case .accounts: AccountsView(accounts: accounts, profiles: profiles, openProfiles: { select(.profiles) }, selectedID: $navigator.accountID)
+                    case .profiles:
+                        if legacyProfiles { Color.clear }
+                        else { ModelDefaultsView(profiles: profiles, openLegacy: { legacyProfiles = true }) }
+                    case .accounts:
+                        AccountsView(accounts: accounts, profiles: profiles, openProfiles: {
+                            legacyProfiles = true
+                            select(.profiles)
+                        }, selectedID: $navigator.accountID)
                     case .skills: SkillsSettingsView(skills: skills)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 // Stable position: switching tabs hides the form instead of rebuilding it, so drafts survive.
-                if navigator.retention.mounted(on: tab) {
+                if legacyProfiles && navigator.retention.mounted(on: tab) {
                     let active = tab == .profiles
                     ProfilesSettingsView(profiles: profiles, accounts: accounts, openAccounts: { select(.accounts) },
-                                         isActive: active)
+                                         isActive: active, legacyMaintenance: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .opacity(active ? 1 : 0)
                         .allowsHitTesting(active)
                         .disabled(!active) // also silences the hidden Save keyboard shortcut
                         .accessibilityHidden(!active)
+                    if active && !profiles.hasUnsavedEdits {
+                        Button("返回模型") { legacyProfiles = false }
+                            .buttonStyle(.link)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                 }
             }
         }
@@ -268,6 +281,7 @@ struct ProfilesSettingsView: View {
     var openAccounts: (() -> Void)?
     /// False while Settings keeps this form mounted but hidden behind another tab.
     var isActive: Bool
+    var legacyMaintenance: Bool
     @State private var showingOverview = true
     @State private var confirmBack = false
     @State private var creating = false
@@ -282,11 +296,12 @@ struct ProfilesSettingsView: View {
     @State private var deleteTarget: ProfileEntry?
 
     init(profiles: ProfilesModel, accounts: AccountsModel? = nil, initialDraft: ProfileDraft = .new(), openAccounts: (() -> Void)? = nil,
-         isActive: Bool = true) {
+         isActive: Bool = true, legacyMaintenance: Bool = false) {
         self.profiles = profiles
         self.accounts = accounts ?? AccountsModel(testingSnapshot: nil)
         self.openAccounts = openAccounts
         self.isActive = isActive
+        self.legacyMaintenance = legacyMaintenance
         _showingOverview = State(initialValue: initialDraft.isNew)
         _draft = State(initialValue: initialDraft)
         _selection = State(initialValue: initialDraft.isNew ? "" : initialDraft.name)
@@ -298,7 +313,7 @@ struct ProfilesSettingsView: View {
     var body: some View {
         Group {
             if showingOverview {
-                ProfileOverview(profiles: profiles, selection: $selection) { name in
+                ProfileOverview(profiles: profiles, selection: $selection, allowsCreation: !legacyMaintenance) { name in
                     if let name { choose(name) } else { newProfile() }
                     showingOverview = false
                 }
@@ -354,7 +369,7 @@ struct ProfilesSettingsView: View {
             if let s = snap {
                 Text("Choosing a profile affects new runs only. Workers that are already running keep the profile they started with.")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                callerDefaults(s)
+                if !legacyMaintenance { callerDefaults(s) }
             }
             picker
             availability
@@ -462,15 +477,17 @@ struct ProfilesSettingsView: View {
         HStack(spacing: 8) {
             Picker("Profile", selection: Binding(get: { draft.isNew ? "" : selection }, set: { choose($0) })) {
                 if draft.isNew { Text("New profile").tag("") }
-                ForEach(snap?.profiles ?? []) { p in
+                ForEach((snap?.profiles ?? []).filter { !legacyMaintenance || $0.gatewayAccount != true }) { p in
                     Text(ProfilePresentation.pickerTitle(p)).lineLimit(1).truncationMode(.middle).tag(p.name)
                         .help(p.isUnavailable ? p.unavailableDetail : "")
                 }
             }
             .frame(maxWidth: 360)
             .disabled(profiles.busy || snap == nil)
-            Button("New") { newProfile() }
-                .disabled(profiles.busy || snap == nil)
+            if !legacyMaintenance {
+                Button("New") { newProfile() }
+                    .disabled(profiles.busy || snap == nil)
+            }
             Spacer()
             if profiles.busy { ProgressView().controlSize(.small) }
         }
@@ -535,7 +552,7 @@ struct ProfilesSettingsView: View {
         }
         GridRow {
             label("Model")
-            TextField("optional: inherit Antigravity default", text: $draft.model).textFieldStyle(.roundedBorder)
+            legacyModelField("optional: inherit Antigravity default")
         }
         GridRow {
             label("Reasoning")
@@ -550,7 +567,7 @@ struct ProfilesSettingsView: View {
     @ViewBuilder private var claudeRows: some View {
         GridRow {
             label("Model")
-            TextField("required", text: $draft.model).textFieldStyle(.roundedBorder)
+            legacyModelField("required")
         }
         if draft.credential == .native {
             let catalog = ProfileAccountCatalog.build(backend: "claude", boundName: draft.account, accounts: accounts.snapshot)
@@ -632,7 +649,7 @@ struct ProfilesSettingsView: View {
 
         GridRow {
             label("Model")
-            TextField("optional: inherit Codex default", text: $draft.model).textFieldStyle(.roundedBorder)
+            legacyModelField("optional: inherit Codex default")
         }
         GridRow {
             label("Reasoning")
@@ -741,9 +758,17 @@ struct ProfilesSettingsView: View {
         }
     }
 
+    @ViewBuilder private func legacyModelField(_ placeholder: String) -> some View {
+        if legacyMaintenance {
+            Text(draft.model.isEmpty ? "继承账号默认模型" : draft.model).foregroundStyle(.secondary)
+        } else {
+            TextField(placeholder, text: $draft.model).textFieldStyle(.roundedBorder)
+        }
+    }
+
     private var actions: some View {
         HStack {
-            if !draft.isNew {
+            if !draft.isNew && !legacyMaintenance {
                 Button("Use profile") { use(draft.name) }
                     .disabled(profiles.busy || draft.name == snap?.configuredDefault || snap?.entry(draft.name)?.isDisabled == true)
                     .help("Make this the default for new runs")

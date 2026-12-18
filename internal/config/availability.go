@@ -22,8 +22,9 @@ func (p Profile) Available() bool { return !p.Disabled && p.Unavailable == nil &
 // EffectiveDefault is the default profile name, except that an unavailable default is replaced
 // by the first available profile in name order. With no available profile the saved default is
 // returned unchanged, so the run fails on that profile instead of picking something unexpected.
+// A gateway account record (no model) never runs, so it is neither the default nor a substitute.
 func (c *Config) EffectiveDefault() string {
-	if p, ok := c.Profiles[c.Default]; ok && p.Available() {
+	if p, ok := c.Profiles[c.Default]; ok && p.Available() && !p.IsAccountOnly() {
 		return c.Default
 	}
 	if _, ok := c.Profiles[c.Default]; !ok {
@@ -35,7 +36,7 @@ func (c *Config) EffectiveDefault() string {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		if c.Profiles[n].Available() {
+		if p := c.Profiles[n]; p.Available() && !p.IsAccountOnly() {
 			return n
 		}
 	}
@@ -173,11 +174,16 @@ func (p Profile) CheckEnabled(name string) error {
 	return nil
 }
 
-// ResolveForRun resolves a profile and checks the explicit administrative switch.
+// ResolveForRun resolves a profile and checks the explicit administrative switch. A gateway account
+// record that selects no model is refused with a "select a model" error; Resolve still returns it
+// for account management, and ResolveForRunModel runs it with a requested model.
 func (c *Config) ResolveForRun(name string) (string, Profile, error) {
 	n, p, err := c.Resolve(name)
 	if err == nil || p.Disabled {
 		err = p.CheckEnabled(n)
+	}
+	if err == nil && p.IsAccountOnly() {
+		err = errSelectModel(n)
 	}
 	return n, p, err
 }

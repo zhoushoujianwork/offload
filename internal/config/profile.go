@@ -42,6 +42,9 @@ func (c *Config) ValidateAliases() error {
 func (c *Config) ProfileChoices() string {
 	choices := make([]string, 0, len(c.Profiles))
 	for name, p := range c.Profiles {
+		if p.IsAccountOnly() {
+			continue
+		}
 		if len(p.Aliases) > 0 {
 			name += " (aliases: " + strings.Join(p.Aliases, ", ") + ")"
 		}
@@ -118,7 +121,8 @@ func (p Profile) ValidateAgySettings() error {
 }
 
 // SaveProfile saves a complete bundle, preserving unknown JSON and unrelated profiles.
-// Adding selects the new profile; editing preserves the saved default.
+// Adding selects the new profile; editing preserves the saved default. A gateway account record
+// (GatewayAccount) selects no model, is never selected, and leaves the saved default alone.
 func SaveProfile(path, name string, p Profile, add bool) error {
 	if add {
 		name = strings.TrimSpace(name)
@@ -144,10 +148,12 @@ func SaveProfile(path, name string, p Profile, add bool) error {
 	if add && p.AccountDisabled() {
 		return fmt.Errorf("managed account is disabled")
 	}
-	if p.Disabled && (add || name == defaultName) {
+	// An account-only record is never selected as a default, so adding or pausing it needs no other
+	// default.
+	if p.Disabled && !p.GatewayAccount && (add || name == defaultName) {
 		return fmt.Errorf("set another default first")
 	}
-	if p.Disabled && !add {
+	if p.Disabled && !add && !p.GatewayAccount {
 		if used, err := callerDefaultsUse(fields, name); err != nil {
 			return err
 		} else if used {
@@ -160,6 +166,13 @@ func SaveProfile(path, name string, p Profile, add bool) error {
 	}
 	if !add && !exists {
 		return fmt.Errorf("unknown profile")
+	}
+	if p.GatewayAccount && !add {
+		// The marker is written only into new records, never retrofitted into a profile that runs.
+		var current Profile
+		if err := json.Unmarshal(raw, &current); err != nil || !current.GatewayAccount {
+			return fmt.Errorf("gateway_account can only be set when adding a profile")
+		}
 	}
 	if !p.ValidBackend() {
 		return fmt.Errorf("unknown backend")
@@ -196,7 +209,10 @@ func SaveProfile(path, name string, p Profile, add bool) error {
 	if err := p.ValidateAuthMode(); err != nil {
 		return err
 	}
-	if p.BackendName() == "claude" && !p.UsesNativeAuth() {
+	if err := p.ValidateGatewayAccount(); err != nil {
+		return err
+	}
+	if p.BackendName() == "claude" && !p.UsesNativeAuth() && !p.GatewayAccount {
 		u, err := url.Parse(p.BaseURL)
 		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("base URL must be http(s) with a host")
@@ -225,7 +241,7 @@ func SaveProfile(path, name string, p Profile, add bool) error {
 	if err := json.Unmarshal(encoded, &known); err != nil {
 		return err
 	}
-	for _, key := range []string{"disabled", "use_for", "account", "codex_account", "aliases", "backend", "base_url", "model", "token", "token_cmd", "reasoning_effort", "service_tier", "idle_timeout", "endpoint", "auth_mode"} {
+	for _, key := range []string{"disabled", "use_for", "account", "codex_account", "aliases", "backend", "base_url", "model", "token", "token_cmd", "reasoning_effort", "service_tier", "idle_timeout", "endpoint", "auth_mode", "gateway_account"} {
 		delete(profile, key)
 	}
 	for key, value := range known {
@@ -246,7 +262,7 @@ func SaveProfile(path, name string, p Profile, add bool) error {
 	if err := candidate.ValidateAliases(); err != nil {
 		return err
 	}
-	if add {
+	if add && !p.GatewayAccount {
 		fields["default"], _ = json.Marshal(name)
 	}
 	return writeSettings(path, fields)

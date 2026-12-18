@@ -98,6 +98,15 @@ type Record struct {
 	// session no longer existed, so a new one began). Both are empty for runs without -thread.
 	Thread      string `json:"thread,omitempty"`
 	ThreadStart string `json:"thread_start,omitempty"`
+
+	// Model-first routing. ModelRouteID is the catalog model ID the run was routed for, ModelProviderID
+	// the stable ID of the provider (backend account) that executed it, and RoutedProfileFingerprint
+	// the digest of that provider's profile settings at launch. Model keeps the raw native model ID.
+	// All three are empty for runs that were not routed by model, so a continuation can tell a pinned
+	// model route from a legacy profile run without re-querying any catalog.
+	ModelRouteID             string `json:"model_route_id,omitempty"`
+	ModelProviderID          string `json:"model_provider_id,omitempty"`
+	RoutedProfileFingerprint string `json:"routed_profile_fingerprint,omitempty"`
 }
 
 // ResumeSettings stores non-secret execution flags, never credentials or event destinations.

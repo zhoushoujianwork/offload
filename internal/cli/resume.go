@@ -85,9 +85,16 @@ func cmdResume(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	p, ok := cfg.Profiles[previous.Profile]
-	if !ok || p.BackendName() != previous.Backend {
-		return fail(stderr, errors.New("original profile is missing or its backend changed; restore it before resuming"))
+	if previous.ModelProviderID != "" {
+		if _, err := pinnedCLIModel(cfg, previous.ModelProviderID, previous.ModelRouteID, previous.Backend,
+			firstNonEmpty(previous.RequestedModel, previous.Model), previous.RoutedProfileFingerprint); err != nil {
+			return fail(stderr, err)
+		}
+	} else {
+		p, ok := cfg.Profiles[previous.Profile]
+		if !ok || p.BackendName() != previous.Backend {
+			return fail(stderr, errors.New("original profile is missing or its backend changed; restore it before resuming"))
+		}
 	}
 	a := append([]string{}, previous.ResumeSettings.Args...)
 	a = append(a, "-r", previous.Session)

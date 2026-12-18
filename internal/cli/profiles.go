@@ -25,6 +25,8 @@ const (
 
 // profileEntry is one profile in the machine-readable list. It never carries token or token_cmd.
 type profileEntry struct {
+	GatewayAccount  bool                `json:"gateway_account,omitempty"`
+	GatewayGroup    string              `json:"gateway_group,omitempty"`
 	ModelPolicy     *config.ModelPolicy `json:"model_policy,omitempty"`
 	AccountDisabled bool                `json:"account_disabled,omitempty"`
 	Quota           *quota.Info         `json:"quota,omitempty"`
@@ -59,6 +61,7 @@ type profileSnapshot struct {
 	SchemaVersion     int      `json:"schema_version"`
 	ConfigExists      bool     `json:"config_exists"`
 	ConfiguredDefault string   `json:"configured_default"`
+	DefaultModel      string   `json:"default_model,omitempty"`
 	Active            string   `json:"active"`
 	ActiveSource      string   `json:"active_source"`
 	DelegationMode    string   `json:"delegation_mode"`
@@ -115,6 +118,7 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 	snap.CallerCodexFallback = cfg.CallerCodexFallback
 	snap.CallerFallbacks = cfg.CallerFallbacks
 	snap.ConfiguredDefault = cfg.Default
+	snap.DefaultModel = cfg.DefaultModel
 	for caller, name := range cfg.CallerDefaults {
 		snap.CallerDefaults[caller] = name
 	}
@@ -134,7 +138,7 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 		p := cfg.Profiles[n]
 		base, redacted := safeBaseURL(p.BaseURL)
 		policy := p.Policy()
-		entry := profileEntry{ModelPolicy: &policy, Account: p.Account, CodexAccount: p.CodexAccount, Name: n, Backend: p.BackendName(), BaseURL: base,
+		entry := profileEntry{GatewayAccount: p.GatewayAccount, ModelPolicy: &policy, Account: p.Account, CodexAccount: p.CodexAccount, Name: n, Backend: p.BackendName(), BaseURL: base,
 			BaseURLRedacted: redacted, Model: p.Model, Endpoint: p.Endpoint, UseFor: p.UseFor,
 			ReasoningEffort: p.ReasoningEffort, ServiceTier: p.ServiceTier, AuthMode: authMode(p),
 			ToolRestrictions: p.SupportsToolRestrictions()}.withAvailability(p)
@@ -143,6 +147,9 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 		}
 		if isThirdPartyClaudeGateway(p) {
 			entry.LastSuccessAt = readGatewaySuccess(path, n, p)
+			if group := cfg.GatewayAccountGroup(n); len(group) > 0 {
+				entry.GatewayGroup = group[0]
+			}
 		}
 		snap.Profiles = append(snap.Profiles, entry)
 	}
@@ -157,7 +164,7 @@ func buildProfileSnapshot(path string) (profileSnapshot, error) {
 		snap.Active = name
 	} else if snap.ActiveSource == "environment" {
 		snap.Warnings = append(snap.Warnings, "OFFLOAD_PROFILE does not select a usable profile.")
-	} else {
+	} else if snap.DefaultModel == "" {
 		snap.Warnings = append(snap.Warnings, "The configured default profile is missing or not usable.")
 	}
 	snap.attachQuota(quota.Cached())

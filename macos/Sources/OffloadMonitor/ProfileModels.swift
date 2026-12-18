@@ -3,6 +3,8 @@ import Foundation
 // MARK: - `offload profiles --json`
 
 struct ProfileEntry: Codable, Equatable, Identifiable {
+    var gatewayAccount: Bool? = nil
+    var gatewayGroup: String? = nil
     var modelPolicy: ModelUpdatePolicy? = nil
     var quota: ProfileQuota? = nil
     var lastSuccessAt: String? = nil
@@ -48,6 +50,7 @@ struct ProfilesSnapshot: Codable, Equatable {
     var schemaVersion: Int
     var configExists: Bool
     var configuredDefault: String
+    var defaultModel: String?
     var active: String
     var activeSource: String
     var delegationMode: String
@@ -59,7 +62,7 @@ struct ProfilesSnapshot: Codable, Equatable {
     var warnings: [String]
 
     private enum CodingKeys: String, CodingKey {
-        case managedAccounts, schemaVersion, configExists, configuredDefault, active, activeSource, delegationMode
+        case managedAccounts, schemaVersion, configExists, configuredDefault, defaultModel, active, activeSource, delegationMode
         case callerCodexFallback, callerFallbacks, callerDefaults, profiles, warnings
     }
 
@@ -69,6 +72,7 @@ struct ProfilesSnapshot: Codable, Equatable {
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
         configExists = try c.decode(Bool.self, forKey: .configExists)
         configuredDefault = try c.decode(String.self, forKey: .configuredDefault)
+        defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel)
         active = try c.decode(String.self, forKey: .active)
         activeSource = try c.decode(String.self, forKey: .activeSource)
         delegationMode = try c.decode(String.self, forKey: .delegationMode)
@@ -93,6 +97,9 @@ struct ProfilesSnapshot: Codable, Equatable {
 
     /// What new runs use and why. Honest about an environment override that a saved default cannot change.
     var activeDescription: String {
+        if !overriddenByEnvironment, let defaultModel, !defaultModel.isEmpty {
+            return "新任务默认使用模型「\(modelForNewRuns)」。"
+        }
         switch activeSource {
         case "environment":
             var t = "New runs use \"\(active)\" because OFFLOAD_PROFILE is set."
@@ -103,6 +110,13 @@ struct ProfilesSnapshot: Codable, Equatable {
         }
     }
     var overriddenByEnvironment: Bool { activeSource == "environment" }
+
+    var modelForNewRuns: String {
+        if !overriddenByEnvironment, let defaultModel, !defaultModel.isEmpty {
+            return defaultModel.split(separator: ":", maxSplits: 1).last.map(String.init) ?? defaultModel
+        }
+        return entry(active)?.model ?? ""
+    }
 }
 
 // MARK: - Caller defaults

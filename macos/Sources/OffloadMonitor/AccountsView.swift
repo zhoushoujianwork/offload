@@ -191,9 +191,7 @@ struct AccountsView: View {
                         }
                         let missing = other.filter { !($0.account ?? "").isEmpty || !($0.codexAccount ?? "").isEmpty }
                         if !missing.isEmpty { profileSection("待核对的账号绑定", entries: missing) }
-                        let gateways = list.filter(\.isClaudeGateway)
-                        if !gateways.isEmpty { profileSection("第三方代理", entries: gateways) }
-                        Button("在 Profiles 中管理订阅与代理", action: openProfiles).buttonStyle(.link)
+                        GatewayAccountsView(profiles: profiles, catalog: profiles.modelCatalog, entries: list.filter(\.isClaudeGateway))
                         if let error = profiles.loadError {
                             Text(error).foregroundStyle(.orange).lineLimit(2)
                         }

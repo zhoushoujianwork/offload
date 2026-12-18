@@ -19,6 +19,7 @@ struct ConversationSummary: Codable, Equatable, Identifiable {
     var usageRuns: Int
     var costUsd: Double?
     var costRuns: Int
+    var modelProviderId: String? = nil
 
     var projectName: String { dir.isEmpty ? "" : ((dir as NSString).lastPathComponent.isEmpty ? dir : (dir as NSString).lastPathComponent) }
     /// Provider session ids are conversation ids; early failures have an opaque id and no session to resume.

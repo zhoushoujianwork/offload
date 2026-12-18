@@ -208,13 +208,18 @@ struct ChatDetailView: View {
             }
             if chat.isNew {
                 badgeRow {
-                    badge("person.crop.circle", chat.profileName.isEmpty ? "no profile" : chat.profileName)
+                    if !chat.chosenOrDefaultModel.isEmpty {
+                        badge("cpu", chat.chosenOrDefaultModel)
+                    } else {
+                        badge("person.crop.circle", chat.profileName.isEmpty ? "no profile" : chat.profileName)
+                    }
                     badge("folder", chat.workspace.map { ($0 as NSString).lastPathComponent } ?? "General workspace", help: chat.effectiveDir)
                 }
             } else if let s = chat.summary {
                 // Three short rows: who, where and when, accounting. Each badge truncates on its own and shows its full value on hover.
                 badgeRow {
-                    badge("person.crop.circle", s.profile.isEmpty ? "unknown profile" : s.profile)
+                    // A model-routed run has no profile; only a record with neither profile nor model is "unknown".
+                    if !s.profile.isEmpty { badge("person.crop.circle", s.profile) } else if s.model.isEmpty { badge("person.crop.circle", "unknown profile") }
                     if !s.model.isEmpty { badge("cpu", s.model) }
                 }
                 badgeRow {
@@ -278,10 +283,16 @@ struct ChatDetailView: View {
     private var newChatHint: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("New chat").font(.system(size: 16, weight: .semibold))
-            Text("Your message runs through the offload profile “\(chat.profileName.isEmpty ? "none selected" : chat.profileName)” in \(chat.workspace ?? "the General workspace"). The reply appears here when the run finishes.")
+            Text("\(newChatRoute) in \(chat.workspace ?? "the General workspace"). The reply appears here when the run finishes.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
         }
         .padding(.vertical, 30)
+    }
+
+    /// Which route the first message takes. A chosen model is routed by Offload; otherwise the configured default applies.
+    private var newChatRoute: String {
+        if !chat.chosenOrDefaultModel.isEmpty { return "将使用模型「\(chat.chosenOrDefaultModel)」" }
+        return "Your message runs through the offload profile “\(chat.profileName.isEmpty ? "none selected" : chat.profileName)”"
     }
 
     // MARK: composer
@@ -303,16 +314,13 @@ struct ChatDetailView: View {
                     .font(.system(size: 11)).foregroundStyle(.orange)
             }
             HStack(spacing: 8) {
-                if chat.isNew {
-                    Picker("Profile", selection: Binding(get: { chat.profileName }, set: { chat.chooseProfile($0) })) {
-                        if chat.profileName.isEmpty || chat.profileMissing { Text(chat.profileName.isEmpty ? "No profile" : "\(chat.profileName) (missing)").tag(chat.profileName) }
-                        ForEach(chat.profileChoices) { p in
-                            Text(ProfilePresentation.pickerTitle(p)).lineLimit(1).truncationMode(.middle).tag(p.name)
-                                .disabled(p.isDisabled)
-                        }
-                    }
-                    .controlSize(.small).frame(maxWidth: 200).disabled(chat.isBusy || chat.profileChoices.isEmpty)
-                    .help("The profile this new conversation will use. It is fixed once the first message is sent.")
+                if chat.isNew, let catalog = chat.env.modelCatalog {
+                    ModelCatalogPicker(model: catalog,
+                                       selection: Binding(get: { chat.modelID ?? "" }, set: { chat.chooseModel($0) }),
+                                       label: "模型", placeholder: "默认模型（沿用当前配置）", allowsEmpty: true, showsLabel: false)
+                        .frame(maxWidth: 260)
+                        .disabled(chat.isBusy)
+                        .help("这条新对话使用的模型。发送第一条消息后固定，续聊沿用原来的后端和账号。")
                 }
                 Button { chooseFolder() } label: { Label(folderLabel, systemImage: "folder").lineLimit(1) }
                     .controlSize(.small).disabled(chat.isBusy)

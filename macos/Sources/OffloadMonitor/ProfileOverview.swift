@@ -106,11 +106,12 @@ extension ProfileEntry {
 struct ProfileOverview: View {
     @ObservedObject var profiles: ProfilesModel
     @Binding var selection: String
+    var allowsCreation = true
     let edit: (String?) -> Void
     @State private var search = ""
     @State private var filter = ProfileFilter.all
 
-    private var entries: [ProfileEntry] { profiles.snapshot?.profiles ?? [] }
+    private var entries: [ProfileEntry] { (profiles.snapshot?.profiles ?? []).filter { $0.gatewayAccount != true } }
     private var visible: [ProfileEntry] { entries.filter { filter.includes($0, search: search) } }
     private var current: ProfileEntry? { visible.first { $0.name == selection } ?? visible.first }
 
@@ -122,8 +123,10 @@ struct ProfileOverview: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 TextField("搜索名称或模型", text: $search).textFieldStyle(.roundedBorder).frame(width: 155)
-                Button { edit(nil) } label: { Label("新建", systemImage: "plus") }
-                    .disabled(profiles.busy || profiles.snapshot == nil)
+                if allowsCreation {
+                    Button { edit(nil) } label: { Label("新建", systemImage: "plus") }
+                        .disabled(profiles.busy || profiles.snapshot == nil)
+                }
             }
             Picker("筛选", selection: $filter) {
                 ForEach(ProfileFilter.allCases, id: \.self) { option in

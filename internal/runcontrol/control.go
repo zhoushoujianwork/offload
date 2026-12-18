@@ -37,6 +37,20 @@ type Info struct {
 	CLIResume          bool     `json:"cli_resume,omitempty"`
 	ProfileFingerprint string   `json:"profile_fingerprint,omitempty"`
 	ResumedFrom        string   `json:"resumed_from,omitempty"`
+	ModelRouteID       string   `json:"model_route_id,omitempty"`
+	ModelProviderID    string   `json:"model_provider_id,omitempty"`
+}
+
+// Route is the part of Info that a model-routed run may change after registration, when an attempt
+// moves to another provider of the same model. Identity, caller, directory and resume fields are
+// fixed at registration.
+type Route struct {
+	Profile            string
+	Backend            string
+	Model              string
+	ProfileFingerprint string
+	ModelRouteID       string
+	ModelProviderID    string
 }
 
 type Manifest struct {
@@ -177,6 +191,25 @@ func (r *Registration) save() error {
 		err = os.Rename(f.Name(), Path(r.m.RunID))
 	}
 	return err
+}
+
+// UpdateRoute atomically replaces the manifest's routed provider fields. It keeps a pending stop
+// request (phase "stopping") and refuses a finished registration. On a failed write the in-memory
+// manifest returns to its previous value, so it never differs from the file on disk.
+func (r *Registration) UpdateRoute(route Route) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.m.Phase == "done" {
+		return errors.New("execution has ended")
+	}
+	previous := r.m.Info
+	r.m.Profile, r.m.Backend, r.m.Model = route.Profile, route.Backend, route.Model
+	r.m.ProfileFingerprint, r.m.ModelRouteID, r.m.ModelProviderID = route.ProfileFingerprint, route.ModelRouteID, route.ModelProviderID
+	if err := r.save(); err != nil {
+		r.m.Info = previous
+		return err
+	}
+	return nil
 }
 
 func (r *Registration) handle(w http.ResponseWriter, q *http.Request) {

@@ -415,3 +415,43 @@ func TestDefaultProfileFirstGuidanceAcrossModesAndEmbeddedSkill(t *testing.T) {
 		}
 	}
 }
+
+// The generated policy and the bundled skill send an agent to the model defaults first, keep -p and
+// --prefer out of a model-routed run, and leave the profile path for older CLIs and explicit choices.
+func TestModelFirstGuidanceAcrossModesAndEmbeddedSkill(t *testing.T) {
+	docs := map[string]string{
+		"skill":            string(skills.Offload),
+		"policy-basic":     policyForMode(config.ModeBasic),
+		"policy-proactive": policyForMode(config.ModeProactive),
+	}
+	for name, doc := range docs {
+		doc = strings.ReplaceAll(doc, "`", "")
+		for _, want := range []string{
+			"offload models default --caller <caller> --json", "default_model", "caller_models", "offload models --json",
+			"--caller is required", "no -p, --prefer or -m", "automatic", "explicit user request", "authorized", "exact ID", "never a guess",
+			"unless the user named that profile", "older pinned override", "no models command", "OFFLOAD_PROFILE",
+			"bound to their original backend and account", "never -p, -m or --prefer", "instead of switching model or profile",
+			"scheduled task has no --caller", "inherits the global model",
+		} {
+			if !strings.Contains(strings.Join(strings.Fields(doc), " "), want) {
+				t.Errorf("%s missing model-first guidance %q", name, want)
+			}
+		}
+		flat := strings.Join(strings.Fields(doc), " ")
+		model, profile := strings.Index(flat, "offload models default --caller"), strings.Index(flat, "offload default --caller <caller> --json")
+		if model < 0 || profile < 0 || model > profile {
+			t.Errorf("%s must introduce the model defaults (%d) before the legacy profile default (%d)", name, model, profile)
+		}
+		// The legacy path stays documented, with --prefer limited to it.
+		for _, want := range []string{"--prefer <exact candidate name>", "Only this configured set authorizes automatic quota fallback", "Never use --prefer for resumes, threads, events files, explicit -p/-m, OFFLOAD_PROFILE or a run that follows a saved model"} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("%s dropped the legacy profile path text %q", name, want)
+			}
+		}
+		for _, forbidden := range []string{"rotate accounts proactively", "-p <profile> --prefer", "randomly choose or proactively rotate profiles or accounts, and then"} {
+			if strings.Contains(flat, forbidden) {
+				t.Errorf("%s contains unsafe guidance %q", name, forbidden)
+			}
+		}
+	}
+}
