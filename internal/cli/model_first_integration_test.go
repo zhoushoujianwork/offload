@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -289,5 +290,59 @@ fi
 	got, err := os.ReadFile(invocations)
 	if err != nil || string(got) != "token-a\n" {
 		t.Fatalf("task with observed work was replayed: attempts=%q err=%v", got, err)
+	}
+}
+
+func TestSDKPinsModelProviderWithoutFallback(t *testing.T) {
+	work, record := setup(t, okReply)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"data":[{"id":"same-model"}]}`)
+	}))
+	defer gateway.Close()
+	configure := func(disabled bool) {
+		t.Helper()
+		cfg := fmt.Sprintf(`{"profiles":{"east":{"base_url":%q,"token":"east-test-secret","disabled":%t},"west":{"base_url":%q,"token":"west-test-secret"}}}`, gateway.URL+"/east", disabled, gateway.URL+"/west")
+		if err := os.WriteFile(config.Path(), []byte(cfg), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configure(false)
+	req := execution.Request{Task: "isolated SDK task", Directory: work, Model: "claude:same-model",
+		ToolsDisabled: true, Native: &execution.NativeControls{CallerContext: true, Extraction: true}}
+	pairs, err := execution.ListModelProviders(t.Context(), config.Path(), req, false)
+	raw, _ := json.Marshal(pairs)
+	if err != nil || len(pairs) != 2 || strings.Contains(string(raw), "test-secret") || strings.Contains(string(raw), gateway.URL) {
+		t.Fatalf("unexpected redacted catalog: pair count %d, error %v", len(pairs), err)
+	}
+	req.ProviderID = "gateway:west"
+	res, err := execution.RunModel(t.Context(), config.Path(), req)
+	if err != nil || res.ModelBinding == nil || res.ModelBinding.ProviderID != req.ProviderID {
+		t.Fatalf("pinned run: binding=%+v error=%v", res.ModelBinding, err)
+	}
+	data, _ := os.ReadFile(record)
+	if !strings.Contains(string(data), "token=west-test-secret") || !strings.Contains(string(data), "--safe-mode") {
+		t.Fatal("pinned run did not use west in extraction mode")
+	}
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	req.ModelBinding = res.ModelBinding
+	req.ProviderID = "gateway:east"
+	if _, err := execution.RunModel(t.Context(), config.Path(), req); err == nil {
+		t.Fatal("continuation accepted a conflicting provider")
+	}
+	req.ModelBinding = nil
+	configure(true)
+	if _, err := execution.RunModel(t.Context(), config.Path(), req); !errors.Is(err, execution.ErrModelProviderUnavailable) {
+		t.Fatalf("disabled provider: %v", err)
+	}
+	if _, err := os.Stat(record); !os.IsNotExist(err) {
+		t.Fatal("a worker was launched with a conflicting or disabled provider")
+	}
+	req.ProviderID = ""
+	res, err = execution.RunModel(t.Context(), config.Path(), req)
+	if err != nil || res.ModelBinding == nil || res.ModelBinding.ProviderID != "gateway:west" {
+		t.Fatalf("automatic routing did not use west: binding=%+v error=%v", res.ModelBinding, err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,53 @@ func ListModels(ctx context.Context, path, directory string, refresh bool) ([]Mo
 	}
 	catalog, err := modelpool.Discover(ctx, path, cfg, directory, refresh)
 	return catalog.Models, err
+}
+
+// ErrModelProviderUnavailable means the selected provider cannot run the model.
+var ErrModelProviderUnavailable = errors.New("selected provider cannot run the model")
+
+// ModelProvider is a redacted, currently eligible model and provider pair.
+type ModelProvider struct {
+	ModelID      string `json:"model_id"`
+	ModelName    string `json:"model_name"`
+	ProviderID   string `json:"provider_id"`
+	ProviderName string `json:"provider_name"`
+	Backend      string `json:"backend"`
+}
+
+// ListModelProviders returns pairs that satisfy the request's execution controls.
+// Only Directory, ProviderID and selection controls in req are consulted.
+// No task is submitted and no credentials appear in the returned pairs.
+func ListModelProviders(ctx context.Context, path string, req Request, refresh bool) ([]ModelProvider, error) {
+	cfg, err := loadModelConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := modelpool.DiscoverForProvider(ctx, path, cfg, req.Directory, refresh, req.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	pairs := make([]ModelProvider, 0)
+	need := modelRequirements(req)
+	for _, model := range catalog.Models {
+		offers, err := catalog.Offers(model.ID)
+		if err != nil {
+			continue
+		}
+		if req.Context != nil {
+			offers = matchAuthorizedProfile(offers, req.Context.Envelope.Runtime.Profile)
+		}
+		eligible, err := modelroute.Select(offers, need, time.Now())
+		if err != nil {
+			continue
+		}
+		for _, offer := range eligible {
+			p := offer.Provider
+			pairs = append(pairs, ModelProvider{ModelID: model.ID, ModelName: model.Name,
+				ProviderID: p.ID, ProviderName: p.Name, Backend: p.Backend})
+		}
+	}
+	return pairs, nil
 }
 
 // ModelBinding carries the runtime identity of a model-routed session.
@@ -73,15 +121,33 @@ func RunModel(ctx context.Context, path string, req Request) (Result, error) {
 	if model == "" {
 		return modelSetupError(errors.New("select a model or configure a model default"))
 	}
-	catalog, err := modelpool.Discover(ctx, path, cfg, req.Directory, false)
+	catalog, err := modelpool.DiscoverForProvider(ctx, path, cfg, req.Directory, false, req.ProviderID)
 	if err != nil {
 		return modelSetupError(err)
 	}
 	offers, err := catalog.Offers(model)
 	if err != nil {
-		return modelSetupError(err)
+		return modelSetupError(providerSelectionError(req.ProviderID, err))
 	}
-	requirements := modelroute.Requirements{
+	if req.Context != nil {
+		offers = matchAuthorizedProfile(offers, req.Context.Envelope.Runtime.Profile)
+	}
+	offers, err = modelroute.Select(offers, modelRequirements(req), time.Now())
+	if err != nil {
+		return modelSetupError(providerSelectionError(req.ProviderID, err))
+	}
+	return runModelOffers(ctx, path, req, offers, deadline)
+}
+
+func providerSelectionError(providerID string, err error) error {
+	if providerID == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrModelProviderUnavailable, err)
+}
+
+func modelRequirements(req Request) modelroute.Requirements {
+	need := modelroute.Requirements{
 		ToolRestrictions: req.OnUnsupportedTools != "ignore" && (req.ToolsDisabled || req.AllowedTools != "" || req.DisallowedTools != ""),
 		CodexSandbox:     req.CodexSandbox != "",
 		Supports: func(p config.Profile) bool {
@@ -92,15 +158,9 @@ func RunModel(ctx context.Context, path string, req Request) (Result, error) {
 		},
 	}
 	if req.Context != nil {
-		runtime := req.Context.Envelope.Runtime
-		requirements.ForceBackend = runtime.Adapter
-		offers = matchAuthorizedProfile(offers, runtime.Profile)
+		need.ForceBackend = req.Context.Envelope.Runtime.Adapter
 	}
-	offers, err = modelroute.Select(offers, requirements, time.Now())
-	if err != nil {
-		return modelSetupError(err)
-	}
-	return runModelOffers(ctx, path, req, offers, deadline)
+	return need
 }
 
 func matchAuthorizedProfile(offers []modelpool.Offer, name string) []modelpool.Offer {
@@ -162,14 +222,15 @@ func runModelOffers(ctx context.Context, path string, req Request, offers []mode
 	if runErr != nil {
 		return result, runErr
 	}
-	return modelSetupError(errors.New("no available account remains for the selected model"))
+	return modelSetupError(providerSelectionError(req.ProviderID, errors.New("no available account remains for the selected model")))
 }
 
 func resumeModel(ctx context.Context, cfg *config.Config, req Request) (Result, error) {
 	binding := req.ModelBinding
 	if binding == nil || binding.NativeSessionID == "" || binding.RawModelID == "" ||
 		(binding.NativeSessionID != req.NativeSessionID && req.NativeSessionID != "") ||
-		(req.Model != "" && req.Model != binding.ModelID && req.Model != binding.RawModelID) {
+		(req.Model != "" && req.Model != binding.ModelID && req.Model != binding.RawModelID) ||
+		(req.ProviderID != "" && req.ProviderID != binding.ProviderID) {
 		return modelSetupError(errors.New("resuming a model run requires its original model binding"))
 	}
 	p, found := findModelProvider(cfg, binding.ProviderID)
@@ -195,6 +256,7 @@ func runModelOffer(ctx context.Context, cfg *config.Config, req Request, offer m
 	recordHistory := req.RecordHistory
 	req.RecordHistory = false
 	req.Model = offer.RawModelID
+	req.ProviderID = ""
 	req.AllowSalvage = false
 	result, runErr := client.Run(ctx, req)
 	binding := ModelBinding{ModelID: offer.ModelID, ProviderID: offer.Provider.ID, Backend: offer.Provider.Backend,
