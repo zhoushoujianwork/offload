@@ -297,7 +297,15 @@ Codex's current skill locations are documented in [Build skills](https://learn.c
 
 ### Main agent and subagent workflow
 
-The installed policy positions offload as the replacement for native subagents: for any clearly specified task that does not need the conversation, the main agent runs offload with a self-contained brief instead of spawning a subagent. New runs normally omit profile/model/effort/tier flags and inherit `OFFLOAD_PROFILE` or the configured default; `use_for` is descriptive only. Overrides require an explicit user request, concrete task incompatibility, or verified default failure with an authorized compatible fallback, and the agent states the reason. It never randomly rotates accounts, silently changes provider/model, or automatically enables or edits an unavailable default. A native subagent remains only for work that needs the forked conversation or host-only tools (browser, MCP or app tools), and as the Codex result waiter. The policy also asks main agents and native subagents to actually invoke offload before doing substantial bounded supporting work themselves, according to the active delegation mode. In **proactive** mode this includes bounded implementation once the design is decided; in **basic** mode it mainly covers research, localization, summaries, and bounded mechanical edits, without proactively handing off a whole feature's implementation. In both modes, the main agent owns requirements, architecture/design, tradeoffs, task decomposition, and final review/acceptance. If a worker finds the design, scope, or architecture needs to change, it reports findings/options back instead of redesigning on its own. Call the CLI directly and avoid duplicating work an active worker is already doing. Run parallel slices as several background offload runs. Independent review starts a fresh session on the default; a different profile/model is used only when explicitly requested or concretely required. When a native subagent is still used, it can launch the external worker:
+| Situation | Who does the work |
+| --- | --- |
+| A quick check with a clear scope and pass criteria, such as running an existing isolated test for a known behavior | The main agent runs the test and evaluates the result directly. |
+| A substantial investigation or an independent slice that can make meaningful progress in parallel | Give Offload a self-contained brief for that slice. |
+| A quick check uncovers a broader problem | Keep the verified result and delegate a bounded slice of the remaining work under the active mode. |
+
+In **basic** mode, primarily delegate research, localization, summaries, and bounded mechanical edits. **Proactive** mode also delegates bounded implementation once the design is decided. In both modes, the main agent owns requirements, architecture, tradeoffs, decomposition, and final acceptance. A worker reports findings and options if the design needs to change. Assign independent slices in the background and avoid repeating an active worker's work.
+
+New runs inherit `OFFLOAD_PROFILE` or the configured default unless an explicit user request, concrete incompatibility, or verified default failure with authorized fallback requires an override. `use_for` is descriptive. Independent review starts a fresh session on the default unless a different profile or model is explicitly requested or necessary for independence. Reserve native subagents for work that needs the forked conversation, host-only tools, or the Codex result waiter. A native waiter launches the external worker:
 
 ```text
 Main agent → optional native subagent → offload → selected Claude/Codex profile
@@ -323,6 +331,8 @@ Keep short conversations, trivial lookups, architecture choices, sensitive chang
 ## Lowering parent overhead
 
 Calling offload does not by itself keep the supervising model's usage low. Repeated launches, short status polls, and re-doing the worker's investigation all cost parent turns. The installed policies, the bundled skill, and this section describe the same workflow.
+
+**Compare time and usage through the same acceptance point.** Use fresh sessions with the same task, supervising model and effort, inputs, tools, and pass criteria. Include queueing, waiting, retries, and fallback in wall time. Report recorded input and output for the supervisor and all waiters, with cached and uncached input shown separately. List worker usage and estimated cost separately. Record run order and shared setup, and disclose likely cache effects when interpreting a single comparison.
 
 **Reuse a session for related work.** Investigation, implementation, and review corrections for the same task or slice go through `offload -r <session>`. A resume keeps the session's profile and directory. Start a new session for an unrelated task, a different directory or profile, or stale context; do not put every task in one session. Backend compaction means history is neither unlimited nor verbatim, so each follow-up restates the current corrections and acceptance criteria.
 

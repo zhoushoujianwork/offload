@@ -416,6 +416,30 @@ func TestDefaultProfileFirstGuidanceAcrossModesAndEmbeddedSkill(t *testing.T) {
 	}
 }
 
+// The bundled skill and both generated policies keep quick, clearly scoped checks with the main agent
+// and leave delegation to substantial or independently parallel work.
+func TestQuickCheckLocalRuleAcrossModesAndEmbeddedSkill(t *testing.T) {
+	docs := map[string]string{
+		"skill":            string(skills.Offload),
+		"policy-basic":     policyForMode(config.ModeBasic),
+		"policy-proactive": policyForMode(config.ModeProactive),
+	}
+	for name, doc := range docs {
+		flat := strings.Join(strings.Fields(strings.ReplaceAll(doc, "`", "")), " ")
+		for _, want := range []string{
+			"Keep quick checks with clear scope and pass criteria in the main agent when it can run an existing isolated test directly.",
+			"Delegate substantial work or meaningful independent parallel slices according to the active mode.",
+		} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("%s missing quick-check rule %q", name, want)
+			}
+		}
+		if strings.Contains(flat, "only for a concrete tiny known-file check") {
+			t.Errorf("%s still limits local work to a tiny known-file check", name)
+		}
+	}
+}
+
 // The generated policy and the bundled skill send an agent to the model defaults first, keep -p and
 // --prefer out of a model-routed run, and leave the profile path for older CLIs and explicit choices.
 func TestModelFirstGuidanceAcrossModesAndEmbeddedSkill(t *testing.T) {
