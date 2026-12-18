@@ -41,6 +41,12 @@ Only that provider is queried for the run. An unavailable pair returns
 also stays on that provider. Leave the provider empty to use the account pool.
 A continuation must use its original binding and rejects a conflicting provider.
 
+For account management views, `execution.ListModelSources` returns native
+sessions (`local`), managed accounts (`account`) and deduplicated third-party
+gateways (`gateway`) without contacting them. `execution.InspectModelSource`
+reads the selected source's catalog and model allowlist. These APIs do not
+return endpoint URLs or credentials.
+
 Legacy Profiles are available under **Default model → Legacy profile settings** in `offload config`. Existing `-p PROFILE -m MODEL` commands and saved tasks retain their Profile behavior. The following is a legacy configuration example for `~/.config/offload/config.json` (chmod 600):
 
 ```json

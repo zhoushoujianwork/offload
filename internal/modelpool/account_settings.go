@@ -78,6 +78,16 @@ func (s AccountSettings) displayName(p Provider) string {
 	return s.DisplayName
 }
 
+// SourceDisplayName returns the saved name without seeding settings or
+// fetching the provider catalog.
+func SourceDisplayName(path string, p Provider) string {
+	settings, err := readAccountSettings(accountSettingsPath(path, p.ID))
+	if err != nil {
+		return p.Name
+	}
+	return settings.displayName(p)
+}
+
 func writeAccountSettings(file string, settings AccountSettings, initial bool) error {
 	dir := filepath.Dir(file)
 	if err := os.MkdirAll(dir, 0700); err != nil {
