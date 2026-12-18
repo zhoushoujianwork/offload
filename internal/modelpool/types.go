@@ -93,9 +93,10 @@ type Provider struct {
 	ID string `json:"id"`
 	// Name is the carried profile name for a gateway, the account name for an
 	// account, and "local session" for a local source.
-	Name    string `json:"name"`
-	Backend string `json:"backend"`
-	Kind    string `json:"kind"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name,omitempty"`
+	Backend     string `json:"backend"`
+	Kind        string `json:"kind"`
 	// ProfileName is the stored profile that old run references use. It is empty
 	// for an account home that no profile binds.
 	ProfileName string `json:"profile_name,omitempty"`
@@ -135,7 +136,7 @@ type Model struct {
 	Backend    string `json:"backend"`
 	// LegacyAlias is the previous unqualified spelling of an aggregated model.
 	LegacyAlias string `json:"legacy_alias,omitempty"`
-	// Providers counts providers that list the model, paused ones included.
+	// Providers counts enabled providers that have selected the model and still list it.
 	Providers int `json:"providers"`
 	// Available counts those that can run it now (enabled, status ok or stale).
 	Available int `json:"available"`
@@ -157,5 +158,6 @@ type Catalog struct {
 
 	// offers holds the runnable offers by model key. Only a Catalog returned by
 	// Discover can answer Offers; a decoded copy cannot.
-	offers map[string][]Offer
+	offers   map[string][]Offer
+	selected map[string]bool
 }

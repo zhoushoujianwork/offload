@@ -40,7 +40,9 @@ const usage = `offload — hand a task to Claude Code or Codex; print only its f
 usage:
   offload [flags] "task"        run a task (task may also come on stdin; --model selects a model)
   offload models [--json] [--refresh]   list models and supporting accounts
-  offload models default [--caller CALLER] [MODEL|--clear] [--json]
+  offload models default [MODEL|--clear] [--json]
+  offload models account catalog ID --json [--refresh]
+  offload models account save --json
   offload accounts list|sync --json   list accounts or refresh native sign-in status
   offload accounts delete <backend> <name> --profiles-json '["profile"]'
   offload accounts login|check|enable|disable <codex|claude|agy> <name>
@@ -415,10 +417,13 @@ func runAttempt(args []string, stdin io.Reader, stdout, stderr io.Writer, parent
 		*model = raw
 		pinnedCodexHome = modelPrevious.CodexHome
 	}
-	configuredModel := cfg.ModelFor(caller.value)
+	configuredModel := cfg.DefaultModel
 	var catalogFlag bool
 	fs.Visit(func(f *flag.Flag) { catalogFlag = catalogFlag || f.Name == "model" })
 	modelSelection := catalogFlag || strings.Contains(*model, ":") || configuredModel != ""
+	if modelSelection && *prefer != "" {
+		return failRun(errors.New("--prefer is only available for legacy profile routing"))
+	}
 	if modelSelection && *resume == "" && parent == nil && selected == "" && *prefer == "" && !*legacyModelOverride &&
 		(os.Getenv("OFFLOAD_PROFILE") == "" || catalogFlag || strings.Contains(*model, ":")) {
 		requested := firstNonEmpty(*model, configuredModel)

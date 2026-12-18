@@ -33,6 +33,15 @@ func cacheFile(configPath string, p Provider) string {
 }
 
 func readCatalogCache(path string) cachedCatalog {
+	saved := readStoredCatalog(path)
+	if time.Since(saved.Checked) > catalogMaxAge {
+		return cachedCatalog{}
+	}
+	return saved
+}
+
+// A legacy catalog can seed selections even when its data is too old to route.
+func readStoredCatalog(path string) cachedCatalog {
 	dir, err := os.Lstat(filepath.Dir(path))
 	if err != nil || !dir.IsDir() || dir.Mode().Perm()&0077 != 0 {
 		return cachedCatalog{}
@@ -46,7 +55,7 @@ func readCatalogCache(path string) cachedCatalog {
 	if err != nil || len(data) > maxCacheBytes || json.Unmarshal(data, &saved) != nil {
 		return cachedCatalog{}
 	}
-	if age := time.Since(saved.Checked); age < 0 || age > catalogMaxAge {
+	if saved.Checked.IsZero() || time.Since(saved.Checked) < 0 {
 		return cachedCatalog{}
 	}
 	return saved

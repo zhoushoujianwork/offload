@@ -47,6 +47,10 @@ func TestGatewayCatalogKeepsAccountGroupsAndInvalidatesChangedCredentials(t *tes
 		}
 		return catalog
 	}
+	if err := writeAccountSettings(accountSettingsPath(path, "gateway:east"),
+		AccountSettings{AllowedModelIDs: []string{"claude:alpha"}}, false); err != nil {
+		t.Fatal(err)
+	}
 	first := get(false)
 	offers, err := first.Offers("alpha")
 	if err != nil || len(offers) != 1 || len(first.Models) != 1 || calls.Load() != 1 {
@@ -159,7 +163,22 @@ func gatewayConfig(t *testing.T, profiles map[string]*claudeGateway) (string, st
 	for name, g := range profiles {
 		cfg.Profiles[name] = config.Profile{BaseURL: g.URL, Token: "test-credential-" + name}
 	}
-	return filepath.Join(dir, "config.json"), dir, cfg
+	path := filepath.Join(dir, "config.json")
+	for name, g := range profiles {
+		p := Provider{ID: "gateway:" + name, Backend: "claude", Kind: KindGateway}
+		choices := []worker.ModelChoice{}
+		for _, id := range g.list.Load().([]string) {
+			choices = append(choices, worker.ModelChoice{ID: id})
+		}
+		ids := []string{}
+		for _, choice := range accountModelChoices(p, choices) {
+			ids = append(ids, choice.ID)
+		}
+		if err := writeAccountSettings(accountSettingsPath(path, p.ID), AccountSettings{AllowedModelIDs: ids}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path, dir, cfg
 }
 
 func discoverCatalog(t *testing.T, path, dir string, cfg *config.Config, refresh bool) Catalog {
@@ -264,7 +283,7 @@ func TestClaude55SameGatewayListingBothSpellingsPrefersHyphen(t *testing.T) {
 	}
 }
 
-func TestClaude55PausedGatewayStaysCountedOnlyWhenCached(t *testing.T) {
+func TestClaude55PausedGatewayLeavesPoolEvenWhenCached(t *testing.T) {
 	cc := newClaudeGateway(t, "claude-opus-5.5")
 	llm := newClaudeGateway(t, "claude-opus-5-5")
 	path, dir, cfg := gatewayConfig(t, map[string]*claudeGateway{"cc": cc, "llm": llm})
@@ -278,8 +297,8 @@ func TestClaude55PausedGatewayStaysCountedOnlyWhenCached(t *testing.T) {
 	cfg.Profiles["cc"] = paused
 	before := cc.calls.Load()
 	catalog := discoverCatalog(t, path, dir, cfg, true)
-	if model := catalog.Models[0]; model.ID != id || model.Providers != 2 || model.Available != 1 {
-		t.Fatalf("paused account should stay listed but not available: %+v", model)
+	if model := catalog.Models[0]; model.ID != id || model.Providers != 1 || model.Available != 1 {
+		t.Fatalf("paused account should be excluded from the pool: %+v", model)
 	}
 	if got := offerRawIDs(t, catalog, id); len(got) != 1 || got["llm"] != "claude-opus-5-5" {
 		t.Fatalf("paused account still offered: %v", got)

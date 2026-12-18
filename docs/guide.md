@@ -17,7 +17,7 @@ To install from a source checkout, run `go install .` in that checkout. If an ol
 
 ## Configuration
 
-Register native accounts with `offload accounts login` or add a Claude gateway in **Settings → 账号**. A gateway registration needs an address and a token or token command. It serves every model in its published catalog. Pausing an account removes it from model selection until it is enabled again.
+Register native accounts with `offload accounts login` or add a Claude gateway in **Settings → 账号**. A gateway registration needs an address and a token or token command. Open **编辑账号** to rename the account or select models from its catalog. Renaming preserves the account ID. Refreshing preserves earlier selections and leaves newly discovered models unchecked. Unchecking a model removes the account from that model’s pool. Pausing removes the account from all pools until it is enabled again.
 
 ```sh
 offload models gateway save --json <<'JSON'
@@ -27,7 +27,9 @@ offload models gateway disable work-gateway
 offload models gateway enable work-gateway
 ```
 
-Run `offload models --json --refresh` for the current catalog. Use `offload config` or **Settings → 模型** to choose a default, or set it with `offload models default MODEL_ID`. Set a caller override with `offload models default --caller CALLER MODEL_ID` and remove it with `--clear`. For a task, `offload --model MODEL_ID "task"` selects a catalog model. A backend-qualified ID from the catalog also works with `-m`. New scheduled tasks use `offload schedule add -m MODEL_ID` alongside their schedule arguments.
+Inspect an individual account and its current selections with `offload models account catalog ACCOUNT_ID --json --refresh`. Save its settings with `offload models account save --json` and a JSON object containing `id`, `display_name` and `allowed_model_ids`. Existing accounts with a saved catalog use it to seed their initial selections.
+
+Run `offload models --json --refresh` for the current pooled catalog. Use `offload config` or **Settings → 模型** to choose a default, or set it with `offload models default MODEL_ID`. The global default applies across callers. Clear it with `offload models default --clear`. For a task, `offload --model MODEL_ID "task"` selects a catalog model. A backend-qualified ID from the catalog also works with `-m`. New scheduled tasks use `offload schedule add -m MODEL_ID` alongside their schedule arguments.
 
 Offload selects an enabled account that offers the model and supports the requested execution capabilities. Known quota is used when ranking accounts. Safe retries stay within the selected model, and a continuation uses its recorded account and backend. The Go SDK provides `execution.ListModels` and `execution.RunModel`. Supply the returned `ModelBinding` to continue a model-routed SDK session.
 
@@ -150,7 +152,7 @@ offload default --caller claude --clear         # remove the mapping; the caller
 
 The profile may be an alias; the canonical name is saved. The caller follows the `--caller` rules (lowercase `[a-z0-9][a-z0-9._-]{0,63}`; `unspecified` is refused). `--clear` removes only that caller's entry, keeps every other config field, and succeeds without changing the file when the caller has no mapping. It also clears a mapping to a profile that was deleted by hand. Like showing, clearing prints the profile the caller now uses.
 
-In the macOS App, **Settings → 模型** manages the global model and per-caller model defaults. To keep or edit a legacy caller Profile mapping, use the legacy CLI commands above. Existing mappings are used for calls where model routing has no applicable selection.
+In the macOS App, **Settings → 模型** selects the global default from the models offered by enabled accounts. Explicitly selecting a model for a new run overrides the global default. The legacy Profile commands above still manage Profile-based configurations.
 
 New runs choose the profile in this order: `-p`; the profile a resumed session or named thread is bound to; `OFFLOAD_PROFILE`; the default mapped to an **explicitly supplied** `--caller`; the global default. A run without `--caller`, or with a caller that has no mapping, uses the global default; `unspecified` never matches. A mapped profile that is missing or disabled fails the run instead of falling back; one that is only marked unavailable is still selected, like `-p`. Resuming (`-r`, `-thread`, `offload resume`) keeps the session's original profile after any default changes. A profile that a caller default names cannot be disabled or deleted until that caller points elsewhere.
 

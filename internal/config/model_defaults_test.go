@@ -12,7 +12,7 @@ const legacyModelCfg = `{"default":"a","future":{"keep":[1,2]},"caller_defaults"
  "a":{"base_url":"https://a.example","model":"m-a","token":"tok-a","extra":true},
  "b":{"backend":"codex","model":"m-b","aliases":["bee"]}}}`
 
-func TestModelForPrecedence(t *testing.T) {
+func TestModelForUsesOnlyGlobalDefault(t *testing.T) {
 	var nilCfg *Config
 	if nilCfg.ModelFor("x") != "" {
 		t.Fatal("nil config")
@@ -22,14 +22,14 @@ func TestModelForPrecedence(t *testing.T) {
 		t.Fatal("empty config must return empty model")
 	}
 	c = &Config{DefaultModel: "global", CallerModels: map[string]string{"codex": "mapped", "unspecified": "ignored"}}
-	for caller, want := range map[string]string{"codex": "mapped", "other": "global", "": "global", "unspecified": "global"} {
+	for caller, want := range map[string]string{"codex": "global", "other": "global", "": "global", "unspecified": "global"} {
 		if got := c.ModelFor(caller); got != want {
 			t.Errorf("ModelFor(%q) = %q, want %q", caller, got, want)
 		}
 	}
 	c = &Config{CallerModels: map[string]string{"codex": "mapped"}}
-	if c.ModelFor("codex") != "mapped" || c.ModelFor("other") != "" {
-		t.Fatal("caller mapping without a global default")
+	if c.ModelFor("codex") != "" || c.ModelFor("other") != "" {
+		t.Fatal("legacy caller mapping affected model selection")
 	}
 }
 
@@ -62,7 +62,7 @@ func TestSetModelDefaultRoundTripKeepsLegacyAndUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.DefaultModel != "claude:opus-4.1" || c.ModelFor("codex") != "openai:gpt-5/high" || c.ModelFor("chat") != "raw_id.v2" || c.ModelFor("x") != "claude:opus-4.1" {
+	if c.DefaultModel != "claude:opus-4.1" || c.CallerModels["codex"] != "openai:gpt-5/high" || c.CallerModels["chat"] != "raw_id.v2" || c.ModelFor("x") != "claude:opus-4.1" {
 		t.Fatalf("%+v", c)
 	}
 	// Legacy selection is untouched and still readable.
@@ -175,7 +175,7 @@ func TestLoadValidatesModelDefaults(t *testing.T) {
 	}
 	valid := `{"default_model":"backend:raw/id@1","caller_models":{"a.b-c_d":"x:y"},"caller_models_future":1}`
 	c, err := Load(writeCfg(t, valid))
-	if err != nil || c.DefaultModel != "backend:raw/id@1" || c.ModelFor("a.b-c_d") != "x:y" {
+	if err != nil || c.DefaultModel != "backend:raw/id@1" || c.CallerModels["a.b-c_d"] != "x:y" {
 		t.Fatalf("%+v %v", c, err)
 	}
 	// An explicit null or empty set is the same as unset.

@@ -69,6 +69,12 @@ enum ModelCatalogError: Error, Equatable {
 struct ModelProviderCatalogState: Decodable {
     let id: String?
     let status: String
+    let displayName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case displayName = "display_name"
+    }
 }
 
 private struct ModelCatalogContent {

@@ -8,6 +8,7 @@ struct AccountsView: View {
 
     @Binding var selectedID: String
     @State private var showingAddSheet = false
+    @State private var modelTarget: AccountModelTarget?
     @State private var deleteTarget: ManagedAccount?
     @State private var confirmLoginTarget: ManagedAccount?
 
@@ -41,6 +42,7 @@ struct AccountsView: View {
         .onAppear {
             accounts.refreshIfStale()
             profiles.refreshIfStale()
+            if !profiles.checksPaused { profiles.modelCatalog.loadIfNeeded() }
             syncSelection()
         }
         .task {
@@ -57,6 +59,9 @@ struct AccountsView: View {
             } onCancel: {
                 showingAddSheet = false
             }
+        }
+        .sheet(item: $modelTarget) { target in
+            AccountModelEditor(profiles: profiles, providerID: target.id)
         }
         .alert("删除托管账号及关联 Profile？", isPresented: Binding(
             get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }
@@ -209,8 +214,12 @@ struct AccountsView: View {
         let enabled = entries.filter { !$0.isDisabled }
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(title + " · 系统账号").fontWeight(.semibold)
+                let providerID = backend.rawValue + ":local"
+                AccountDisplayName(catalog: profiles.modelCatalog, providerID: providerID,
+                                   fallback: title + " · 系统账号").fontWeight(.semibold)
                 Spacer()
+                Button("编辑账号") { modelTarget = AccountModelTarget(id: providerID) }
+                    .disabled(!profiles.isAvailable)
                 Button("\(entries.count) 个 Profile", action: openProfiles).buttonStyle(.link)
                     .help(entries.map(\.name).joined(separator: "、"))
             }.font(.caption).foregroundStyle(.secondary)
@@ -260,6 +269,10 @@ struct AccountsView: View {
         }
     }
 
+    private func providerID(_ account: ManagedAccount) -> String {
+        "\(account.backend):account:\(account.name)"
+    }
+
     private func accountRow(_ account: ManagedAccount) -> some View {
         let status = account.parsedStatus
         let isBusy = accounts.isBusy(accountID: account.id)
@@ -274,7 +287,8 @@ struct AccountsView: View {
                 .background(Color.monitorAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(account.name).fontWeight(.medium)
+                AccountDisplayName(catalog: profiles.modelCatalog, providerID: providerID(account),
+                                   fallback: account.name).fontWeight(.medium)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             .frame(width: 195, alignment: .leading)
@@ -350,7 +364,8 @@ struct AccountsView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(.quaternary, in: Capsule())
-                Text(account.name)
+                AccountDisplayName(catalog: profiles.modelCatalog, providerID: providerID(account),
+                                   fallback: account.name)
                     .bold()
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -358,6 +373,10 @@ struct AccountsView: View {
                     .foregroundStyle(status.tint)
                     .fixedSize()
                 Spacer(minLength: 4)
+
+                Button("编辑账号") { modelTarget = AccountModelTarget(id: providerID(account)) }
+                    .controlSize(.small)
+                    .disabled(!profiles.isAvailable || rowBusy)
 
                 Button("检测") {
                     Task { await accounts.perform(.check, backend: account.backend, name: account.name) }

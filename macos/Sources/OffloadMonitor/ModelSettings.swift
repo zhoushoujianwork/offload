@@ -2,11 +2,9 @@ import SwiftUI
 
 struct ModelDefaults: Decodable {
     let global: String
-    let callers: [String: String]
 
     enum CodingKeys: String, CodingKey {
         case global = "default_model"
-        case callers = "caller_models"
     }
 }
 
@@ -51,10 +49,7 @@ private struct ModelDefaultsForm: View {
                 if defaults == nil && !saving && error == nil {
                     ProgressView().controlSize(.small)
                 }
-                picker("全局", caller: nil)
-                ForEach(callerChoices, id: \.self) { caller in
-                    picker(caller, caller: caller)
-                }
+                picker
                 if let error { Text(error).foregroundStyle(.orange).font(.caption) }
                 if profiles.snapshot?.overriddenByEnvironment == true {
                     Text("当前环境中的 OFFLOAD_PROFILE 会优先应用。").font(.caption).foregroundStyle(.secondary)
@@ -67,23 +62,14 @@ private struct ModelDefaultsForm: View {
         .task { await load() }
     }
 
-    private var callerChoices: [String] {
-        let common = ["codex", "claude", "agh", "clawflow"]
-        return common + (defaults?.callers.keys.filter { !common.contains($0) }.sorted() ?? [])
-    }
-
-    private func picker(_ label: String, caller: String?) -> some View {
-        HStack {
-            Text(label).frame(width: 109, alignment: .leading).lineLimit(1)
-            ModelCatalogPicker(model: catalog, selection: Binding(get: {
-                if let caller { return defaults?.callers[caller] ?? "" }
-                return defaults?.global ?? ""
-            }, set: { model in
-                Task { await save(model, caller: caller) }
-            }), label: label, placeholder: caller == nil ? "沿用旧默认配置" : "继承全局模型", allowsEmpty: true,
-            showsLabel: false, showsCatalogActions: false)
-        }
-        .disabled(defaults == nil || saving || profiles.checksPaused)
+    private var picker: some View {
+        ModelCatalogPicker(model: catalog, selection: Binding(get: {
+            defaults?.global ?? ""
+        }, set: { model in
+            Task { await save(model) }
+        }), label: "全局默认模型", placeholder: "选择默认模型",
+                           allowsEmpty: true, showsLabel: false, showsCatalogActions: false)
+            .disabled(defaults == nil || saving || profiles.checksPaused)
     }
 
     private func load() async {
@@ -97,12 +83,12 @@ private struct ModelDefaultsForm: View {
         }
     }
 
-    private func save(_ model: String, caller: String?) async {
+    private func save(_ model: String) async {
         guard !saving else { return }
         saving = true
         defer { saving = false }
         error = nil
-        let args = (caller.map { ["--caller", $0] } ?? []) + [model.isEmpty ? "--clear" : model]
+        let args = [model.isEmpty ? "--clear" : model]
         do {
             defaults = try await profiles.modelDefaults(args)
             profiles.refresh()

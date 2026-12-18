@@ -94,7 +94,8 @@ func (plan *cliModelDispatch) run(ctx context.Context, initial worker.Opts, regi
 			break
 		}
 		p, ok := modelProvider(cfg, offer.Provider.ID)
-		if !ok || p.Kind == modelpool.KindGateway && !p.Profile.SameGatewayAccount(offer.Provider.Profile) {
+		if !ok || !modelpool.IsModelAllowed(config.Path(), p.ID, offer.ModelID) ||
+			p.Kind == modelpool.KindGateway && !p.Profile.SameGatewayAccount(offer.Provider.Profile) {
 			continue
 		}
 		offer.Provider = p

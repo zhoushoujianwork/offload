@@ -83,7 +83,7 @@ runs have their own permission rules, described in the [guide](docs/guide.md#per
 offload models --json                    # model IDs and the accounts offering them
 offload --model MODEL_ID "Inspect this project without editing files."
 offload models default MODEL_ID          # default for new tasks
-offload models default --caller codex MODEL_ID
+offload models account catalog ACCOUNT_ID --json --refresh
 offload profiles                         # list profiles
 offload profile models agy --json        # list IDs accepted by -m for this profile
 offload -p codex -json "Inspect this project without editing files."
@@ -95,10 +95,10 @@ offload stats                            # usage and estimated costs
 ```
 
 `-p` selects a profile for one task; `offload default <name>` changes the saved
-default. `OFFLOAD_PROFILE` overrides that default. `offload default --caller <id>
+default. `OFFLOAD_PROFILE` overrides that default. For legacy Profile routing, `offload default --caller <id>
 <name>` sets a profile for runs that pass `--caller <id>`, and `offload default
 --caller <id> --clear` removes it. This is a routing convenience, not access control.
-Set the App’s global and caller model defaults in Settings → 模型. The legacy
+Choose the global default in Settings → 模型. In Settings → 账号, edit each account’s display name and select which models it should offer. The legacy
 Profile controls are available under 管理旧 Profile.
 Resumes retain their recorded profile and account. Costs are estimates when available, not billing records.
 
