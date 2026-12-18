@@ -31,6 +31,14 @@ Run `offload models --json --refresh` for the current catalog. Use `offload conf
 
 Offload selects an enabled account that offers the model and supports the requested execution capabilities. Known quota is used when ranking accounts. Safe retries stay within the selected model, and a continuation uses its recorded account and backend. The Go SDK provides `execution.ListModels` and `execution.RunModel`. Supply the returned `ModelBinding` to continue a model-routed SDK session.
 
+Go applications can use `execution.ListModelProviders` to list eligible model and
+provider pairs for their execution requirements. To select a specific provider,
+pass its `ProviderID` with the catalog `ModelID` in a new `RunModel` request.
+Only that provider is queried for the run. An unavailable pair returns
+`execution.ErrModelProviderUnavailable` during selection. A failed invocation
+also stays on that provider. Leave the provider empty to use the account pool.
+A continuation must use its original binding and rejects a conflicting provider.
+
 Legacy Profiles are available under **Default model → Legacy profile settings** in `offload config`. Existing `-p PROFILE -m MODEL` commands and saved tasks retain their Profile behavior. The following is a legacy configuration example for `~/.config/offload/config.json` (chmod 600):
 
 ```json

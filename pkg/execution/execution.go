@@ -90,6 +90,8 @@ type RunEvent = runevents.Event
 type Request struct {
 	// ModelBinding pins a RunModel continuation to the account that created it.
 	ModelBinding *ModelBinding
+	// ProviderID confines RunModel to this catalog provider. Empty uses automatic routing.
+	ProviderID string
 	// Context opts into AGH's versioned execution contract.
 	Context *ContextExecution `json:"context,omitempty"`
 	// ProcessEnvironment optionally changes this run's child environment only.
@@ -256,6 +258,9 @@ func LoadConfig(path, name string) (Config, error) {
 // launched. History is appended only when explicitly requested. Raw events are ordered;
 // observer errors stop this invocation. There are no retries/profile fallbacks.
 func (c *Client) Run(ctx context.Context, req Request) (Result, error) {
+	if req.ProviderID != "" {
+		return modelSetupError(errors.New("provider selection requires RunModel"))
+	}
 	if req.Context != nil {
 		return c.runContext(ctx, req)
 	}
