@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -16,6 +17,20 @@ import (
 
 	"github.com/zhoushoujianwork/offload/internal/config"
 )
+
+// EnvSecrets selects values for SDK output and transcript redaction.
+// Exempt only the exact public Python switch. Another variable with the
+// same value still requires masking, even for a one-character credential.
+// The returned map is read-only and may alias set.
+func EnvSecrets(set map[string]string) map[string]string {
+	const flag = "PYTHONDONTWRITEBYTECODE"
+	if set[flag] != "1" {
+		return set
+	}
+	secrets := maps.Clone(set)
+	delete(secrets, flag)
+	return secrets
+}
 
 // NewEnvironment creates an owned, persistent native home and empty workspace.
 // Retention belongs to the caller; this is configuration isolation, not a sandbox.

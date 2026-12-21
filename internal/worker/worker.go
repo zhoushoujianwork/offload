@@ -444,7 +444,7 @@ func Run(ctx context.Context, o Opts) (rec history.Record, err error) {
 		o.Transcript.AddSecrets(codexAuthSecrets(o.CodexHome)...)
 	}
 	if o.Transcript != nil {
-		for _, v := range o.EnvSet {
+		for _, v := range EnvSecrets(o.EnvSet) {
 			o.Transcript.AddSecrets(v)
 		}
 	}

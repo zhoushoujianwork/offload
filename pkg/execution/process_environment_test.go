@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zhoushoujianwork/offload/internal/transcript"
+	"github.com/zhoushoujianwork/offload/internal/worker"
 )
 
 const envDumpClaude = `#!/bin/sh
@@ -226,7 +227,7 @@ func TestProcessEnvironmentValuesAreRedactedFromRecords(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "fake")
 	script := `#!/bin/sh
 cat >/dev/null
-printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"fixture"}' "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"saw $PE_SECRET\"}"
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"fixture"}' "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"saw $PE_SECRET digits=${PYTHONDONTWRITEBYTECODE}23 output=10101\"}"
 `
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -242,7 +243,7 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"fixtu
 	var events []string
 	timeout := time.Minute
 	res, err := c.Run(context.Background(), Request{Directory: t.TempDir(), Task: "t", Timeout: &timeout, RecordHistory: true, Capture: capture,
-		ProcessEnvironment: &ProcessEnvironment{Set: map[string]string{"PE_SECRET": leak}},
+		ProcessEnvironment: &ProcessEnvironment{Set: map[string]string{"PE_SECRET": leak, "PYTHONDONTWRITEBYTECODE": "1"}},
 		OnEvent:            func(e RawEvent) error { events = append(events, string(e.Data)); return nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -269,6 +270,9 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"fixtu
 	for name, body := range map[string]string{
 		"events": strings.Join(events, "\n"), "result": string(res.RawRecord) + res.Report + res.NativeStderr,
 		"history": string(hist), "capture": capture.text.String()} {
+		if !strings.Contains(body, "digits=123 output=10101") {
+			t.Fatalf("public digits were lost in %s", name)
+		}
 		if strings.Contains(body, leak) {
 			t.Fatalf("process environment value leaked into %s", name)
 		}
@@ -322,5 +326,19 @@ func TestHostEnvironmentReachesNativeProcessWithManagedState(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEnvRedactionDoesNotClassifySecretsByValue(t *testing.T) {
+	const flag = "PYTHONDONTWRITEBYTECODE"
+	for _, tc := range []struct{ key, value string }{
+		{"CUSTOM_TOKEN", "1"}, {"UNLABELLED", "0"}, {"PIN", "123"}, {"PRIVATE", "true"}, {flag, "unexpected-value"},
+	} {
+		env := map[string]string{flag: "1"}
+		env[tc.key] = tc.value
+		masked := redactEnvValues([]byte(tc.value), worker.EnvSecrets(env))
+		if string(masked) != "[REDACTED]" || env[tc.key] != tc.value || env[flag] == "" {
+			t.Errorf("incorrect redaction or mutation for %s", tc.key)
+		}
 	}
 }
