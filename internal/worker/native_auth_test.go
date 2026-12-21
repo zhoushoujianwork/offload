@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -184,5 +186,63 @@ func TestNativeAuthRejectsIsolatedEnvironment(t *testing.T) {
 	o.EnvironmentDirectory = t.TempDir()
 	if _, err := o.prepareEnvironment(""); err == nil || !strings.Contains(err.Error(), "native-auth") {
 		t.Fatalf("an isolated environment would hide the official login: %v", err)
+	}
+}
+
+func TestNativeClaudeRestoresOnlyChildUserHome(t *testing.T) {
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := NewEnvironmentAt(filepath.Join(parent, "worker's isolated state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(parent, "isolated supervisor")
+	t.Setenv("HOME", original)
+	o := nativeOpts("sonnet")
+	o.EnvironmentDirectory, o.Dir = root, filepath.Join(root, "workspace")
+	o.Native = &NativeControls{CallerContext: true, ClaudeUserHome: true}
+	o.EnvSet = map[string]string{
+		"ANTHROPIC_BASE_URL": "https://fixture.invalid", "ANTHROPIC_API_KEY": "fixture",
+		"CLAUDE_CONFIG_DIR": "/fixture/claude", "CLAUDE_CODE_OAUTH_TOKEN": "fixture",
+		"CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_SHELL_PREFIX": "unapproved",
+	}
+	cleanup, err := o.prepareEnvironment("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup() })
+	workerHome := filepath.Join(root, "home")
+	if os.Getenv("HOME") != original || !slices.Contains(o.baseEnvironment(), "HOME="+workerHome) {
+		t.Fatal("worker HOME changed")
+	}
+	got := childEnv(o.baseEnvironment(), o, "")
+	var prefix string
+	for _, kv := range got {
+		if strings.HasPrefix(kv, "CLAUDE_CODE_SHELL_PREFIX=") {
+			prefix = strings.TrimPrefix(kv, "CLAUDE_CODE_SHELL_PREFIX=")
+		}
+		if strings.Contains(kv, "fixture") || strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
+			t.Fatalf("unexpected authentication override: %s", kv)
+		}
+	}
+	if !slices.Contains(got, "HOME="+account.HomeDir) ||
+		!slices.Contains(got, "USER="+account.Username) || !slices.Contains(got, "XDG_CONFIG_HOME="+filepath.Join(root, "config")) {
+		t.Fatal("native CLI HOME or isolated XDG missing")
+	}
+	command := exec.Command(prefix, `printf %s "$HOME"`)
+	command.Env = got
+	output, err := command.Output()
+	if err != nil || string(output) != workerHome {
+		t.Fatalf("wrong tool HOME: %q (%v)", output, err)
+	}
+	o.Profile.AuthMode = ""
+	if _, err := o.prepareEnvironment(""); err == nil {
+		t.Fatal("third-party profile accepted the personal HOME opt-in")
 	}
 }
