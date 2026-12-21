@@ -71,8 +71,9 @@ type RawEvent struct {
 // ProcessEnvironment describes per-run changes to the native child process
 // environment, applied on top of the base environment. Set adds or replaces
 // variables and Unset removes them; a name in both is set. Values are passed
-// only to the child and are redacted from transcripts; they are never recorded
-// in events or history. Variables Offload owns (ANTHROPIC_*, CODEX_HOME, Codex
+// only to the child. Values echoed in transcripts, events and history are
+// masked except for the public switch PYTHONDONTWRITEBYTECODE=1.
+// Variables Offload owns (ANTHROPIC_*, CODEX_HOME, Codex
 // and OpenAI credentials, Claude configuration, and HOME/XDG_* for isolated
 // environments) are rejected as a configuration error.
 type ProcessEnvironment struct {
@@ -372,7 +373,7 @@ func (c *Client) run(ctx context.Context, req Request, managed *activeContextRun
 	if managed != nil && managed.codexAPIKey != "" {
 		envSet = map[string]string{"OPENAI_API_KEY": managed.codexAPIKey}
 	}
-	redact := envSet
+	redact := worker.EnvSecrets(envSet)
 	// Only the Claude adapter passes the profile token to the child.
 	if managed != nil && c.profile.BackendName() == "claude" && c.profile.Token != "" {
 		redact = map[string]string{"ANTHROPIC_AUTH_TOKEN": c.profile.Token}
