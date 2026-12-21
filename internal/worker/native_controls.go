@@ -41,7 +41,10 @@ type NativeControls struct {
 	SharedWorkspace bool
 	// HostEnvironment inherits the host process's user environment while keeping
 	// Claude and Codex state under EnvironmentDirectory.
-	HostEnvironment   bool
+	HostEnvironment bool
+	// ClaudeUserHome uses the current OS user's default Claude login for the
+	// child process while keeping the SDK working directory and state isolated.
+	ClaudeUserHome    bool
 	StreamEnvironment map[string]string
 	// SkillRoots mounts and selects exact directories containing their own regular
 	// SKILL.md; descendants are independent declarations.
@@ -54,6 +57,10 @@ type NativeControls struct {
 func (n *NativeControls) Validate(backend, resume string, toolsDisabled bool) error {
 	if n == nil {
 		return nil
+	}
+	if n.ClaudeUserHome && (backend != "claude" || !n.CallerContext || n.HostEnvironment ||
+		n.Extraction || n.ProfileDirectory != "") {
+		return errors.New("Claude user HOME requires a caller-owned Claude turn with isolated worker state")
 	}
 	if n.HostEnvironment && (!n.CallerContext || n.Extraction || n.RestrictedReadOnly ||
 		toolsDisabled || n.SharedWorkspace && !n.NativeProject) {
@@ -219,7 +226,7 @@ func hostClaudeArgs(o Opts, promptPath string) []string {
 	}
 	mcp, _ := json.Marshal(map[string]any{"mcpServers": servers})
 	sources := ""
-	if n.NativeProject {
+	if n.NativeProject && !n.ClaudeUserHome {
 		sources = "project"
 	}
 	args := []string{"--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--setting-sources", sources, "--strict-mcp-config", "--mcp-config", string(mcp)}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -132,6 +133,17 @@ func ValidateEnvironment(root string) error { return environmentDirectory(root) 
 
 func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 	host := o.Native != nil && o.Native.HostEnvironment
+	nativeHome := o.Native != nil && o.Native.ClaudeUserHome
+	if nativeHome {
+		if o.EnvironmentDirectory == "" || !o.Profile.UsesNativeAuth() || o.Profile.Account != "" || o.Context != nil {
+			return nil, errors.New("Claude user HOME requires a default native-auth profile with isolated worker state")
+		}
+		account, err := user.Current()
+		if err != nil || account.Username == "" || !filepath.IsAbs(account.HomeDir) || filepath.Clean(account.HomeDir) != account.HomeDir {
+			return nil, errors.New("could not resolve the current OS user's HOME for Claude login")
+		}
+		o.claudeUserHome, o.claudeUser = account.HomeDir, account.Username
+	}
 	var hostHome string
 	if host {
 		if o.EnvironmentDirectory == "" || o.Context != nil {
@@ -149,7 +161,7 @@ func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 		}
 		return func() error { return nil }, nil
 	}
-	if o.Profile.UsesNativeAuth() {
+	if o.Profile.UsesNativeAuth() && !nativeHome {
 		return nil, errors.New("a native-auth Claude profile cannot be combined with an isolated environment: the environment replaces the home that holds the official login")
 	}
 	root := o.EnvironmentDirectory
@@ -182,6 +194,9 @@ func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 		}
 	}
 	bindingValues := []string{o.ProfileName, o.Profile.BackendName(), o.Profile.CodexAccount, sourceHome}
+	if nativeHome {
+		bindingValues = append(bindingValues, "claude-user-home-v1", o.claudeUserHome)
+	}
 	if host {
 		bindingValues = append(bindingValues, "host-environment-v1", hostHome)
 	}
@@ -234,8 +249,25 @@ func (o *Opts) prepareEnvironment(sourceHome string) (func() error, error) {
 			}
 		}
 	}
+	if nativeHome {
+		// Claude uses the prefix as an executable for stdio MCP as well as
+		// shell commands. The wrapper restores the isolated tool HOME.
+		f, err := os.CreateTemp(root, "claude-shell-")
+		if err != nil {
+			return nil, err
+		}
+		path := f.Name()
+		home := "'" + strings.ReplaceAll(filepath.Join(root, "home"), "'", "'\"'\"'") + "'"
+		_, writeErr := f.WriteString("#!/bin/sh\nexport HOME=" + home + "\nexec /bin/sh -c \"$1\"\n")
+		if err := errors.Join(writeErr, f.Close(), os.Chmod(path, 0700)); err != nil {
+			_ = os.Remove(path)
+			return nil, err
+		}
+		o.claudeShellPrefix = path
+		return func() error { return os.Remove(path) }, nil
+	}
 	if o.Profile.BackendName() != "codex" {
-		if o.Native != nil {
+		if o.Native != nil && !nativeHome {
 			snapshot := *o.Native
 			snapshot.ProfileDirectory = filepath.Join(root, "claude")
 			o.Native = &snapshot

@@ -56,6 +56,9 @@ type Opts struct {
 	EnvironmentDirectory string
 	Context              *ContextDispatch
 	environment          []string
+	claudeUserHome       string
+	claudeUser           string
+	claudeShellPrefix    string
 	// EnvSet and EnvUnset are per-run caller changes to the child environment,
 	// applied before Offload's own credential and account variables.
 	EnvSet           map[string]string
@@ -290,6 +293,16 @@ func childEnv(base []string, o Opts, token string) []string {
 			env = append(env, kv)
 		}
 	}
+	if o.claudeUserHome != "" {
+		env = ApplyEnvChanges(env, map[string]string{
+			"HOME":                     o.claudeUserHome,
+			"USER":                     o.claudeUser,
+			"CLAUDE_CODE_SHELL_PREFIX": o.claudeShellPrefix,
+		}, []string{
+			"CLAUDE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_OAUTH_TOKEN",
+			"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+		})
+	}
 	if o.Native != nil && o.Native.HostEnvironment {
 		env = ApplyEnvChanges(env, nil, []string{
 			"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
@@ -412,13 +425,17 @@ func Run(ctx context.Context, o Opts) (rec history.Record, err error) {
 			return rec, errors.New("isolated Codex account home changed")
 		}
 	}
-	if (o.EnvironmentDirectory != "" || o.Native != nil && o.Native.HostEnvironment) && rec.Backend != "agy" {
-		_, setupErr := o.prepareEnvironment(sourceHome)
+	if (o.EnvironmentDirectory != "" || o.Native != nil && (o.Native.HostEnvironment || o.Native.ClaudeUserHome)) && rec.Backend != "agy" {
+		cleanup, setupErr := o.prepareEnvironment(sourceHome)
 		if setupErr != nil {
 			return rec, setupErr
 		}
+		defer cleanup()
 		if rec.Backend == "claude" {
 			rec.ClaudeHome = filepath.Join(o.EnvironmentDirectory, "claude")
+			if o.claudeUserHome != "" {
+				rec.ClaudeHome = filepath.Join(o.claudeUserHome, ".claude")
+			}
 		}
 	}
 	rec.CodexHome = o.CodexHome
