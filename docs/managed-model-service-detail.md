@@ -60,9 +60,10 @@ without exposing a response body. There is no TCP listener.
 against enabled accounts, otherwise prefers an eligible default account and
 rotates other eligible accounts. `RunTurn` keeps one selection through the
 tool loop, returns the updated history, and rejects unlisted tool requests.
-The caller provides the approved tools and their execution function, the
-history associated with its session, and the original selection for
-continuation. An operation which may have run requires a deliberate decision
+The caller provides the approved tools and their execution function.
+`OpenManagedSession` keeps history and selection in a private directory per
+conversation, and refuses to replay an interrupted turn. Callers managing
+their own history supply it together with the original session selection. An operation which may have run requires a deliberate decision
 before retrying. Existing native accounts keep their existing SDK entry points.
 
 An OS user permitted to connect to the socket can also initiate calls through

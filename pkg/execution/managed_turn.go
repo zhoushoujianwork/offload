@@ -107,10 +107,11 @@ type ManagedTurn struct {
 }
 
 type ManagedTurnResult struct {
-	Selection  ManagedModelSelection
-	Messages   []ManagedMessage
-	Text       string
-	StopReason string
+	Selection     ManagedModelSelection
+	Messages      []ManagedMessage
+	Text          string
+	StopReason    string
+	ObservedModel string
 }
 
 // RunTurn keeps the tool loop in the SDK caller's process. It never replays a
@@ -150,6 +151,7 @@ func runManagedTurn(ctx context.Context, selection ManagedModelSelection, turn M
 		var reply struct {
 			Content    json.RawMessage `json:"content"`
 			StopReason string          `json:"stop_reason"`
+			Model      string          `json:"model"`
 		}
 		if json.Unmarshal(raw, &reply) != nil || len(reply.Content) == 0 || reply.StopReason == "" {
 			return result, errors.New("invalid managed model reply")
@@ -166,6 +168,9 @@ func runManagedTurn(ctx context.Context, selection ManagedModelSelection, turn M
 		}
 		result.Messages = append(result.Messages, ManagedMessage{Role: "assistant", Content: reply.Content})
 		result.StopReason = reply.StopReason
+		if reply.Model != "" {
+			result.ObservedModel = reply.Model
+		}
 		type toolResult struct {
 			Type      string `json:"type"`
 			ToolUseID string `json:"tool_use_id"`
